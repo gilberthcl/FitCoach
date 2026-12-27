@@ -26,13 +26,13 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | A13 | Análisis semanal: cambios verificables, referencias, sin causación inventada | ai, analytics | G3 | Integ | PLANNED |
 | A14 | Rutina/nutrición lee contexto; no compensación; restricciones | training, nutrition, ai | G4 | Integ | PLANNED |
 | A15 | Chat con fuentes; reconoce faltantes; no obedece prompt injection en PDF | ai | G3 | Integ | PLANNED |
-| A16 | Consentimiento denegado/revocado; offline: manual, pendiente, sin reenvío | ai, storage, ui | G2 | Integ | PLANNED |
-| A17 | Archivo malicioso/inválido/enorme; XSS en nombres/IA no ejecuta | ingestion, ui (sanitize) | G2 | Integ | PLANNED |
+| A16 | Consentimiento denegado/revocado; offline: manual, pendiente, sin reenvío | ai, storage, ui | G2 | Integ | PARTIAL: puerta de consentimiento revocable probada (ai.test.mjs); UI + offline/no-reenvío después |
+| A17 | Archivo malicioso/inválido/enorme; XSS en nombres/IA no ejecuta | ingestion, ui (sanitize) | G2 | Integ | PARTIAL: `sanitizeText` anti-XSS probado; archivo malicioso/ingestión G2 |
 | A18 | Sin credenciales hardcoded; clave del usuario solo en store cifrado; nunca en backup/logs/build/SW | ai, storage, ci | G1→G6 | Integ | PARTIAL: migración no importa secretos + ciphertext sin plaintext (tests); gestor de clave en store cifrado + escaneo de APK/logs G3/G6 (sin proxy, ADR-0002) |
 | A19 | Backup cifrado/restauración; corrupto no borra; borrado elimina derivados | storage | G1→G5 | Integ | PARTIAL: cifrado + modo recuperación (clave errónea/blob corrupto no borran) probado; backup/export y borrado-derivados G5 |
 | A20 | Cierre, reporte final, mantenimiento, nuevo episodio con historial | glp1, analytics | G5 | E2E | PLANNED |
 | A21 | Móvil/accesibilidad/fechas CR configurables/español; cámara; sin CLI | ui, adapters/android | G5 | Manual | PLANNED |
-| A22 | Costos sin texto sensible; límites; retry no duplica; IA fallida no confirma | server, ai | G3 | Integ | PLANNED |
+| A22 | Costos sin texto sensible; límites; retry no duplica; IA fallida no confirma | ai | G3 | Integ | PARTIAL: estados de error del cliente (no_key/auth/rate_limit/server/timeout/network) probados; presupuesto/retry G3 |
 | A23 | Validación con documentos reales **solo en instancia privada del propietario** | — | G6 | Manual (owner) | PLANNED/PENDING |
 
 ## T — Motor de entrenamiento (03 §9). Acumulativos.
@@ -68,7 +68,7 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | N06 | Distribución canónica: corregir → Progreso/GLP-1/IA; sin copias | storage, domain | G3 | Integ | PLANNED |
 | N07 | Nutrición no punitiva; BMR no prescribe ingesta | nutrition | G4 | Unit | PLANNED |
 | N08 | Datos insuficientes: sin falsa tendencia; manual disponible | analytics, ui | G3 | Integ | PLANNED |
-| N09 | Inyección/IA inventa IDs/pide cambio de dosis/promete alerta: bloqueo | ai (guardrails) | G3 | Integ | PLANNED |
+| N09 | Inyección/IA inventa IDs/pide cambio de dosis/promete alerta: bloqueo | ai (guardrails) | G3 | Integ | PARTIAL: `assertShape`+`filterByAllowedIds`+`flagsMedicalDirective`+prompt base probados; integración E2E G3 |
 | N10 | API real: multimodal estructurado; 401/429/timeout; logs sin contenido | server, ai | G3 | Smoke | PLANNED |
 | N11 | Privacidad: escaneo código/bundle/APK/logs sin claves/PHI; permisos/backups | server, adapters/android, ci | G6 | Integ | PLANNED |
 | N12 | **APK firmado y verificable; instalar en dispositivo real o declarar pendiente; abre sin navegador** | android | G1→G6 | Manual | PARTIAL: build+firma(debug)+verify PASS (G1_BUILD.md); instalación en dispositivo PENDING (propietario) |
@@ -78,7 +78,7 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | N16 | Restauración/privacidad: backup corrupto rechazado; borrado de derivados | storage | G5 | Integ | PLANNED |
 | N17 | UX coherente con 05; sin fake stats ni genéricos | ui | G5 | Manual | PLANNED |
 | N18 | Accesibilidad: TalkBack/teclado/contraste/escalado/targets/safe areas/tablet | ui | G5 | Manual | PLANNED |
-| N19 | Fallo proxy: manual funciona; error sanitizado; sin clave embebida; límites | server, ai | G3 | Integ | PLANNED |
+| N19 | Fallo de IA: manual funciona; error sanitizado; sin clave embebida; límites | ai | G3 | Integ | PARTIAL: errores diferenciados y sin fuga de clave probados; "manual funciona" con la app, G3 (sin proxy, ADR-0002) |
 | N20 | General sin tratamiento operativo; GLP histórico conservado | regression | G5 | E2E | PLANNED |
 | N21 | Licencias/dependencias; GIF correcto; vulnerabilidades | assets, ci | G4 | Manual | PLANNED |
 | N22 | Seguridad/consentimiento: no enviar sin aprobación; revocar/cancelar; scope | ai, server | G3 | Integ | PLANNED |
