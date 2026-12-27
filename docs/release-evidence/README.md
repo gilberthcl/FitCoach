@@ -10,7 +10,7 @@ No incluye datos reales, PHI, claves, documentos del propietario ni fixtures con
 | `adr/` | Architecture Decision Records. |
 | *(siguientes gates)* | `ENVIRONMENT.md`, `MIGRATION_PLAN.md`, resultados de tests por fecha/entorno, capturas de app real (sin PHI), salida `apksigner`, hashes de build, riesgos remanentes. |
 
-**Estado actual:** G0 completo (análisis). G1–G6 no iniciados. `BUILD_BLOCKED` (host `dl.google.com`), `SIGNING_PENDING`, `DEVICE_TEST_PENDING`.
+**Estado actual:** G0 completo (análisis). **G1 Incremento 1 completo**: pipeline de build Android reproducible, APK debug firmado y verificado (`G1_BUILD.md`). Host de build desbloqueado. Pendiente en G1: dominio/almacenamiento/migración + retirada de comportamientos inseguros (Incremento 2). `SIGNING_PENDING` (release), `DEVICE_TEST_PENDING` (propietario).
 
 **Rango de commits:** desde `e20589886…` (baseline v1.1.0). Rama de trabajo `feature/fitcoach-2.0`; la rama/base original se conserva hasta aprobación de merge.
 

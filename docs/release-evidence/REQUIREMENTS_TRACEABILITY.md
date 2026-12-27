@@ -69,10 +69,10 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | N09 | Inyección/IA inventa IDs/pide cambio de dosis/promete alerta: bloqueo | ai (guardrails) | G3 | Integ | PLANNED |
 | N10 | API real: multimodal estructurado; 401/429/timeout; logs sin contenido | server, ai | G3 | Smoke | PLANNED |
 | N11 | Privacidad: escaneo código/bundle/APK/logs sin claves/PHI; permisos/backups | server, adapters/android, ci | G6 | Integ | PLANNED |
-| N12 | **APK firmado y verificable; instalar en dispositivo real o declarar pendiente; abre sin navegador** | android | G6 | Manual | PLANNED/PENDING |
+| N12 | **APK firmado y verificable; instalar en dispositivo real o declarar pendiente; abre sin navegador** | android | G1→G6 | Manual | PARTIAL: build+firma(debug)+verify PASS (G1_BUILD.md); instalación en dispositivo PENDING (propietario) |
 | N13 | Offline: lectura/registro/pausa/recuperación; IA marcada pendiente | storage, ai | G2 | Integ | PLANNED |
 | N14 | Migración PWA→APK: snapshot cifrado/preview/conteos/commit; sin secretos | storage, android | G2 | Integ | PLANNED |
-| N15 | **Upgrade Android: firma/ID estables, versionCode↑, datos persistidos** | android | G6 | Manual | PLANNED/PENDING |
+| N15 | **Upgrade Android: firma/ID estables, versionCode↑, datos persistidos** | android | G1→G6 | Manual | PARTIAL: appId estable + versionCode 20000 fijados (G1); verificación de upgrade PENDING (propietario, 2 builds) |
 | N16 | Restauración/privacidad: backup corrupto rechazado; borrado de derivados | storage | G5 | Integ | PLANNED |
 | N17 | UX coherente con 05; sin fake stats ni genéricos | ui | G5 | Manual | PLANNED |
 | N18 | Accesibilidad: TalkBack/teclado/contraste/escalado/targets/safe areas/tablet | ui | G5 | Manual | PLANNED |

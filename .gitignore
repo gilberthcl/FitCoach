@@ -6,3 +6,29 @@ mk_*.py
 *.b64
 *.patch
 fitcoach-backup-*.json
+
+# --- FitCoach 2.0 (Capacitor / Android build) ---
+node_modules/
+dist/
+
+# Android build outputs (generated; the android/ project source is committed)
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+*.apk
+*.aab
+
+# Signing material & secrets — NEVER commit (owner-held key, see ADR-0001)
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+!.env.example
+
+# Real health data / backups / documents — NEVER commit
+*-backup-*.json
+uploads/
+*.phi.json

@@ -1,0 +1,56 @@
+# G1 — Increment 1: Android build pipeline (installable debug APK)
+
+**Gate:** G1 (foundations) · **Rama:** `feature/fitcoach-2.0` · **Fecha:** 2026-12-27
+**Estado:** ✅ Build Android reproducible verificado (debug). Firma de release `SIGNING_PENDING`. Prueba en dispositivo `DEVICE_TEST_PENDING` (propietario).
+
+Esta es la pieza de mayor riesgo del programa (¿se puede construir y firmar un APK en este entorno?) y se ha **desbloqueado y probado**. No sustituye el resto de G1 (dominio/almacenamiento/migración + retirada de comportamientos inseguros), que continúa como Incremento 2.
+
+## Qué se hizo (reproducible)
+
+1. Provisión del SDK Android (`scripts/provision-android-sdk.sh`): command-line tools, platform-tools, `platforms;android-35`, `build-tools;35.0.0`. `apksigner`, `aapt2`, `adb` presentes.
+2. Proyecto Capacitor 7.6.11: `package.json`, `capacitor.config.json` (appId `io.github.gilberthcl.fitcoach`, webDir `dist`, androidScheme https), `scripts/build-web.mjs`.
+3. `dist/` ensamblado desde la web actual; **SW deshabilitado solo en nativo** vía `Capacitor.isNativePlatform()`; `sw.js` no se incluye en el bundle nativo.
+4. `npx cap add android` → proyecto Gradle. `versionName 2.0.0`, `versionCode 20000`.
+5. `./gradlew assembleDebug`. Maven Central devolvió HTTP 429 transitorio; reintentos con backoff convergieron (build verde en el 6.º intento en frío; reconstrucción posterior en 1 intento con caché).
+
+## Verificación del APK (evidencia)
+
+Artefacto: `android/app/build/outputs/apk/debug/app-debug.apk` · 4.0 MB · `versionName 2.0.0` / `versionCode 20000`
+SHA-256 (build 2.0.0): `effd81a658884a8246173477701d2f0152f5265aed8bd9d999507c92ef83bbbc`
+
+```
+apksigner verify --print-certs -v:
+  Verified using v1 scheme (JAR signing): true
+  Verified using v2 scheme (APK Signature Scheme v2): true
+  Number of signers: 1
+  Signer #1 certificate DN: C=US, O=Android, CN=Android Debug   <-- clave DEBUG, no producción
+  Signer #1 key algorithm: RSA / 2048
+
+aapt2 dump badging:
+  package: name='io.github.gilberthcl.fitcoach' versionCode='20000' versionName='2.0.0'
+           compileSdkVersion='35'
+  minSdkVersion:'23'  targetSdkVersion:'35'
+  application-label:'FitCoach'
+
+bundled assets:
+  assets/public/index.html   (presente)
+  assets/public/manifest.json(presente)
+  assets/public/sw.js        (AUSENTE — correcto en nativo)
+```
+
+## Matriz de versiones fijada
+
+Node 22 · JDK 21 · Capacitor 7.6.11 · AGP 8.7.2 · compileSdk/target 35 · minSdk 23 · build-tools 35.0.0. Detalle en `BUILD.md`.
+
+## Límites y pendientes honestos
+
+- **Debug-signed**, no distribuible. La firma de release espera la custodia de clave del propietario (ADR-0001 §10). No se generará clave de producción sin coordinación.
+- **No ejecutado en dispositivo/emulador en este entorno** (sin AVD ni Android físico). El APK debug se entrega al propietario para sideload y verificación de arranque real (N12). Upgrade/persistencia (N15) requieren dos builds y dispositivo del propietario.
+- El shell envuelve la **app actual v1.1.0** (identidad visual vigente). El rediseño (05) y la retirada de comportamientos inseguros llegan en incrementos siguientes de G1/G4; este incremento no afirma lo contrario.
+- 429 de Maven Central es dependiente del entorno; un mirror/caché interno lo evitaría en CI.
+
+## Trazabilidad tocada
+
+- **N12** (APK firmado y verificable; abre sin navegador): build + firma + verificación **PASS**; instalación en dispositivo real **PENDING (propietario)**.
+- **N15** (upgrade Android, firma/ID estables, versionCode↑): base establecida (appId estable, versionCode 20000); verificación **PENDING (propietario, 2 builds)**.
+- Resto de G1 (N01, N13, N14, A18, A19, comportamientos inseguros R-SAFE-*): Incremento 2.
