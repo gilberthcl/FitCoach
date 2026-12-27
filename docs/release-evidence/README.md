@@ -1,0 +1,17 @@
+# FitCoach 2.0 — Evidencia de release (para auditoría independiente)
+
+Esta carpeta contiene evidencia reproducible por gate (G0–G6), conforme a `07_DELIVERY_AUDIT.md`.
+No incluye datos reales, PHI, claves, documentos del propietario ni fixtures con datos sensibles.
+
+| Archivo | Contenido |
+|---|---|
+| `G0_BASELINE.md` | Validación de línea base, disponibilidad de build Android, inventario funcional, riesgos, decisión de arquitectura, migración, roadmap y decisiones del propietario. |
+| `REQUIREMENTS_TRACEABILITY.md` | Matriz requisito/test (A01–A23, T01–T16, N01–N24) → módulo destino → tipo de prueba → estado. |
+| `adr/` | Architecture Decision Records. |
+| *(siguientes gates)* | `ENVIRONMENT.md`, `MIGRATION_PLAN.md`, resultados de tests por fecha/entorno, capturas de app real (sin PHI), salida `apksigner`, hashes de build, riesgos remanentes. |
+
+**Estado actual:** G0 completo (análisis). G1–G6 no iniciados. `BUILD_BLOCKED` (host `dl.google.com`), `SIGNING_PENDING`, `DEVICE_TEST_PENDING`.
+
+**Rango de commits:** desde `e20589886…` (baseline v1.1.0). Rama de trabajo `feature/fitcoach-2.0`; la rama/base original se conserva hasta aprobación de merge.
+
+**Regla de estado de pruebas:** cada caso produce PASS / FAIL / BLOCKED / NOT_RUN con entorno, datos sintéticos, pasos, resultado y artefacto. Ningún NOT_RUN cuenta como PASS. Un gate no verificable se marca pendiente, no aprobado.
