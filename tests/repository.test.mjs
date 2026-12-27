@@ -61,3 +61,24 @@ test('corrupt blob -> recovery mode (not wiped)', async () => {
   await assert.rejects(() => repo.init(), RecoveryModeError);
   assert.equal(await kv.getItem('fc2_store'), 'not-json{');  // preserved
 });
+
+test('concurrent commits are serialized (no lost update)', async () => {
+  const repo = await new Repository(new MemoryKV(), PW).init();
+  // Fire two commits without awaiting between them; each mutates a different key.
+  await Promise.all([
+    repo.commit(async (d) => { d.records.a = rec('a'); }),
+    repo.commit(async (d) => { d.records.b = rec('b'); }),
+  ]);
+  const snap = repo.getSnapshot();
+  assert.ok(snap.records.a && snap.records.b, 'both concurrent writes must survive');
+  // revisions advanced by exactly two (serialized, not clobbered)
+  assert.equal(snap.meta.revision, 2);
+});
+
+test('a throwing commit does not stall the queue', async () => {
+  const repo = await new Repository(new MemoryKV(), PW).init();
+  const bad = repo.commit(async () => { throw new Error('boom'); });
+  await assert.rejects(() => bad, /boom/);
+  await repo.commit(async (d) => { d.records.ok = rec('ok'); });  // still works
+  assert.ok(repo.getSnapshot().records.ok);
+});

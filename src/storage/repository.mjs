@@ -30,6 +30,7 @@ export class Repository {
     this._key = storeKey;
     this._snapshot = null;
     this._recovery = false;
+    this._queue = Promise.resolve();   // serializes commits (prevents lost-update races)
   }
 
   get inRecoveryMode() { return this._recovery; }
@@ -69,7 +70,19 @@ export class Repository {
    * is validated, encrypted and written in a single setItem. If the mutator
    * throws, nothing is persisted and in-memory state is unchanged.
    */
-  async commit(mutator) {
+  /**
+   * Commits are serialized: each runs only after the previous one has fully
+   * persisted, so concurrent callers can't both clone the same snapshot and
+   * clobber each other's changes (lost update). Errors propagate to the caller
+   * while keeping the queue alive for later commits.
+   */
+  commit(mutator) {
+    const task = this._queue.then(() => this._doCommit(mutator));
+    this._queue = task.catch(() => {});
+    return task;
+  }
+
+  async _doCommit(mutator) {
     if (this._recovery) throw new RecoveryModeError('repository is in read-only recovery mode');
     if (!this._snapshot) throw new RepositoryError('init() not called');
     const draft = structuredClone(this._snapshot);

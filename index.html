@@ -1554,9 +1554,10 @@ body{
 <div class="weight-modal" id="api-key-modal">
   <div class="weight-modal-card">
     <div class="wm-title"> Clave API necesaria</div>
-    <div class="wm-sub">Para generar workouts con IA necesitas una clave API de Anthropic (Claude). Es gratuita para uso personal — puedes obtenerla en console.anthropic.com.</div>
+    <div class="wm-sub">Para las funciones de IA necesitas tu propia clave API de Anthropic (Claude), que obtienes en console.anthropic.com. Su uso tiene costo según tu consumo en Anthropic; tú controlas la clave.</div>
     <input type="password" class="wm-input" id="api-modal-input" placeholder="sk-ant-..." style="font-size:15px;font-family:monospace;text-align:left;padding:14px">
-    <button class="btn btn-primary btn-lg" onclick="saveApiFromModal()">Guardar y generar workouts</button>
+    <div class="wm-sub" style="font-size:12px;color:var(--text3);margin-top:10px;line-height:1.5">Tu clave se guarda <b>cifrada en este dispositivo</b> (nunca en texto plano ni en copias de respaldo) y no se comparte. Al continuar aceptas que, al usar la IA, los datos necesarios para la tarea se <b>envían directamente a Anthropic</b> para procesarlos. El registro manual funciona sin clave y sin conexión.</div>
+    <button class="btn btn-primary btn-lg" onclick="saveApiFromModal()">Guardar de forma cifrada</button>
     <button class="btn btn-ghost btn-lg" style="margin-top:8px" onclick="closeApiModal()">Cancelar</button>
   </div>
 </div>
@@ -2059,7 +2060,31 @@ function sndNewEx(){ beep(440,.08,.22,'sine',0);beep(550,.18,.26,'sine',.1); }
 // ═══════════════════════════════════════════════════════════════
 // STORAGE
 // ═══════════════════════════════════════════════════════════════
-function store(k,v){ try{localStorage.setItem('fc_'+k, JSON.stringify(v));}catch(e){} }
+function store(k,v){ try{
+  // Security: the Anthropic API key is NEVER written to localStorage in plaintext.
+  // It lives only in memory (profile.apiKey) for the session and encrypted in the
+  // canonical fc2 store. Strip it from any persisted profile.
+  if(k==='profile' && v && typeof v==='object'){
+    var c={}; for(var p in v){ if(Object.prototype.hasOwnProperty.call(v,p) && p!=='apiKey') c[p]=v[p]; }
+    localStorage.setItem('fc_profile', JSON.stringify(c)); return;
+  }
+  localStorage.setItem('fc_'+k, JSON.stringify(v));
+}catch(e){} }
+
+// Secure API-key bridge (ADR-0002): persist the user's key only in the encrypted
+// canonical store; keep it in memory for this session's direct Anthropic calls.
+function persistApiKeySecure(key){
+  key=(key||'').trim();
+  profile.apiKey=key;                                   // in-memory only
+  try{ if(window.fc2&&fc2.repo&&fc2.lib) fc2.lib.aiKeys.setApiKey(fc2.repo,key); }catch(e){}
+  try{ localStorage.removeItem('fc_apikey_backup'); }catch(e){}  // purge legacy plaintext backup
+}
+function hydrateApiKeyFromSecureStore(){
+  try{ if(window.fc2&&fc2.repo&&fc2.lib){ var k=fc2.lib.aiKeys.getApiKey(fc2.repo); if(k&&profile) profile.apiKey=k; } }catch(e){}
+}
+function hasAiConsent(){ try{ return !!(window.fc2&&fc2.repo&&fc2.lib&&fc2.lib.consent.getConsent(fc2.repo,'ai_analysis')); }catch(e){ return false; } }
+function grantAiConsent(){ try{ if(window.fc2&&fc2.repo&&fc2.lib) fc2.lib.consent.setConsent(fc2.repo,'ai_analysis',true); }catch(e){} }
+window.addEventListener('fc2-ready',function(){ hydrateApiKeyFromSecureStore(); var el=document.getElementById('prof-apikey-input'); if(el&&profile&&profile.apiKey) el.value=profile.apiKey; });
 function load(k,def){ try{var v=localStorage.getItem('fc_'+k);return v!==null?JSON.parse(v):def;}catch(e){return def;} }
 
 // ═══════════════════════════════════════════════════════════════
@@ -2332,11 +2357,10 @@ window.addEventListener('DOMContentLoaded', function(){
   sessions = load('sessions', []);
   weightLog = load('weightLog', []);
 
-  // Restore API key from backup if missing
-  if(!profile.apiKey){
-    var backup = localStorage.getItem('fc_apikey_backup');
-    if(backup){ profile.apiKey = backup; store('profile', profile); }
-  }
+  // API key is loaded from the encrypted canonical store (never plaintext) once fc2
+  // is ready; see the 'fc2-ready' handler. Purge any legacy plaintext backup.
+  try{ localStorage.removeItem('fc_apikey_backup'); }catch(e){}
+  hydrateApiKeyFromSecureStore();
 
   // PIN is optional
   if(profile.pinEnabled && profile.pin){ showScreen('pin'); }
@@ -4208,18 +4232,20 @@ function saveApiFromModal(){
     showToast('La clave debe comenzar con sk-ant-...');
     return;
   }
-  profile.apiKey = val;
+  persistApiKeySecure(val);
+  grantAiConsent();                      // entering a key = consent to direct Anthropic calls
   store('profile', profile);
   var profInput = document.getElementById('prof-apikey-input');
   if(profInput) profInput.value = val;
   closeApiModal();
-  showToast(' Clave guardada');
+  showToast(' Clave guardada de forma cifrada');
   // Re-trigger whatever was waiting
   setTimeout(function(){ startGenFromSummary(); }, 300);
 }
 
 function saveApiKey(){
-  profile.apiKey = document.getElementById('prof-apikey-input').value;
+  persistApiKeySecure(document.getElementById('prof-apikey-input').value);
+  grantAiConsent();                      // entering a key = consent to direct Anthropic calls
   store('profile', profile);
 }
 
@@ -6276,8 +6302,6 @@ function obPrev(){ if(obIndex>0){ obIndex--; obRender(); } }
 
 function obFinish(){
   var r = obState;
-  var existingKey = '';
-  try { existingKey = localStorage.getItem('fc_apikey_backup') || ''; } catch(e){}
   profile = {
     name: r.name, gender: r.gender, age: r.age, height: r.height,
     startWeight: r.currentWeight, currentWeight: r.currentWeight, goalWeight: r.goalWeight,
@@ -6287,7 +6311,7 @@ function obFinish(){
     pin: r.pinEnabled ? r.pinDigits : '', pinEnabled: !!r.pinEnabled,
     onboardingComplete: true, joinDate: new Date().toISOString(),
     totalSessions: 0, streak: 0, lastSessionDate: null,
-    apiKey: existingKey, lastFeedback: 'right', weekDay: 1,
+    apiKey: '', lastFeedback: 'right', weekDay: 1,
     lastWeekPlan: null, weekPlanDate: null
   };
   sessions = [];
@@ -6302,7 +6326,7 @@ function obFinish(){
 function obClearData(){
   try {
     var rm = [];
-    for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k && k.indexOf('fc_')===0 && k!=='fc_apikey_backup') rm.push(k); }
+    for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k && k.indexOf('fc_')===0) rm.push(k); }
     rm.forEach(function(k){ localStorage.removeItem(k); });
   } catch(e){}
 }
