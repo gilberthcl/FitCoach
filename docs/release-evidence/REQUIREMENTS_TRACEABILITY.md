@@ -39,21 +39,21 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 
 | ID | Resumen | Módulo destino | Gate | Tipo | Estado |
 |---|---|---|---|---|---|
-| T01 | Full Body A/B en días no consecutivos; alternancia persiste | training | G4 | Integ | PLANNED |
+| T01 | Full Body A/B en días no consecutivos; alternancia persiste | training | G4 | Integ | PARTIAL: `proposeSession` evita patrones de la sesión reciente (recuperación) probado; A/B persistente E2E |
 | T02 | Fases/progresión/reducción/cierre; duración editable, no por peso | training | G4 | Integ | PLANNED |
-| T03 | Perfiles/equipo/lesiones distintos; sin hardcode; sin ejercicios incompatibles | training | G4 | Integ | PLANNED |
-| T04 | Compensación/pérdida acelerada/HIIT por IMC: rechazado | training, ai | G4 | Integ | PLANNED |
-| T05 | Descanso/semana sin sesiones: no rompe racha ni castiga | training, analytics | G4 | Unit | PLANNED |
-| T06 | Preferencias llegan al motor y se validan; duración refleja estructura | training | G4 | Integ | PLANNED |
-| T07 | Catálogo: cada ID con demo exacta o fallback textual; sin asset sin permiso | training (catálogo), assets | G4 | Integ | PLANNED |
+| T03 | Perfiles/equipo/lesiones distintos; sin hardcode; sin ejercicios incompatibles | training | G4 | Integ | PARTIAL: filtrado por equipo + catálogo por ID probado; lesiones/perfiles E2E en UI |
+| T04 | Compensación/pérdida acelerada/HIIT por IMC: rechazado | training, ai | G4 | Integ | PARTIAL: `validatePlan` rechaza campos compensate/kcal/deficit (training.test.mjs); IA E2E en G4 |
+| T05 | Descanso/semana sin sesiones: no rompe racha ni castiga | training, analytics | G4 | Unit | DONE: descanso es plan válido de primera clase (training.test.mjs) |
+| T06 | Preferencias llegan al motor y se validan; duración refleja estructura | training | G4 | Integ | PARTIAL: validación de plan/preferencias (validatePlan/sanitizeAiPlan) probada; duración/UI G4 |
+| T07 | Catálogo: cada ID con demo exacta o fallback textual; sin asset sin permiso | training (catálogo), assets | G4 | Integ | PARTIAL: catálogo por ID estable probado; demos/GIF con licencia pendientes |
 | T08 | Unilateral/tiempo/reps/cardio/parcial; reloj no completa serie | training (player) | G4 | Integ | PLANNED |
 | T09 | Player: pausa/ampliar descanso/omitir/finalizar/reanudar tras cerrar; sin doble conteo | training (player), storage | G4 | E2E | PLANNED |
-| T10 | Duración activa/total; sin `elapsed*7`; estadísticas de registros reales | training, analytics | G4 | Unit | PLANNED |
+| T10 | Duración activa/total; sin `elapsed*7`; estadísticas de registros reales | training, analytics | G4 | Unit | PARTIAL: motor sin función de calorías (probado); duración activa/total en player G4 |
 | T11 | Zonas horarias/semana configurable; cardio no se duplica | domain, training | G4 | Unit | PLANNED |
 | T12 | Cambio de plan/síntomas invalida caché; offline no genera rutina obsoleta | training, ai | G4 | Integ | PLANNED |
-| T13 | Respuesta IA malformada/IDs inválidos/XSS: no renderiza/ejecuta | ai, ui | G4 | Integ | PLANNED |
+| T13 | Respuesta IA malformada/IDs inválidos/XSS: no renderiza/ejecuta | ai, ui | G4 | Integ | PARTIAL: `sanitizeAiPlan` descarta IDs inválidos + sanitización guardrails probada; render UI G4 |
 | T14 | HOME/calendario/detalle/player/cardio/feedback/stats/config en 360/390/430 + desktop | ui | G5 | Manual | PLANNED |
-| T15 | Regresión no GLP-1; reglas inseguras eliminadas globalmente; datos viejos intactos | training, regression | G4 | Integ | PLANNED |
+| T15 | Regresión no GLP-1; reglas inseguras eliminadas globalmente; datos viejos intactos | training, regression | G4 | Integ | PARTIAL: exclusión estructural en el motor nuevo + ediciones de prompt previas; regresión E2E G5 |
 | T16 | Revisión semanal: fuerza/cardio/recuperación/composición con fuentes, sin causalidad | analytics, ai | G4 | Integ | PLANNED |
 
 ## N — Especificación nueva (07 §Criterios). Acumulativos.
