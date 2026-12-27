@@ -1431,6 +1431,17 @@ body{
       <div class="section-title">Sesiones recientes</div>
       <button class="btn btn-sm btn-ghost" onclick="navTo('history')">Ver todo</button>
     </div>
+    <div style="padding:0 24px 12px">
+      <div onclick="openHealth()" style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;display:flex;align-items:center;justify-content:space-between;cursor:pointer">
+        <div><div style="font-weight:800;font-size:15px">Salud y GLP-1</div><div style="font-size:12px;color:var(--text3)">Episodios, dosis y progreso observado</div></div>
+        <div style="font-size:20px;color:var(--text3)">&rsaquo;</div>
+      </div>
+      <div onclick="openDocs()" style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;margin-top:10px">
+        <div><div style="font-weight:800;font-size:15px">Documentos</div><div style="font-size:12px;color:var(--text3)">Extrae datos de laboratorio/BIA con IA y confírmalos</div></div>
+        <div style="font-size:20px;color:var(--text3)">&rsaquo;</div>
+      </div>
+    </div>
+
     <div id="home-recent-sessions" style="padding:0 24px 24px">
       <div style="text-align:center;padding:24px;color:var(--text3);font-size:14px">Aún no hay sesiones. ¡Genera tu primer workout!</div>
     </div>
@@ -1450,6 +1461,28 @@ body{
       <div class="nav-icon"></div>
       <div class="nav-lbl">Perfil</div>
     </button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════ HEALTH / GLP-1 -->
+<div id="screen-health" class="screen">
+  <div class="home-scroll">
+    <div style="padding:20px 24px 8px;display:flex;align-items:center;gap:12px">
+      <button class="btn btn-ghost" style="width:auto;padding:8px 14px" onclick="navTo('home')">&lsaquo; Volver</button>
+      <div style="font-weight:800;font-size:20px">Salud y GLP-1</div>
+    </div>
+    <div id="health-body" style="padding:8px 24px 110px"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════ DOCUMENTS / INGESTION -->
+<div id="screen-docs" class="screen">
+  <div class="home-scroll">
+    <div style="padding:20px 24px 8px;display:flex;align-items:center;gap:12px">
+      <button class="btn btn-ghost" style="width:auto;padding:8px 14px" onclick="navTo('home')">&lsaquo; Volver</button>
+      <div style="font-weight:800;font-size:20px">Documentos</div>
+    </div>
+    <div id="docs-body" style="padding:8px 24px 110px"></div>
   </div>
 </div>
 
@@ -6397,6 +6430,177 @@ async function checkForUpdate(){
 }
 </script>
 <!-- FitCoach 2.0 canonical store bootstrap (isolated module; never blocks the legacy app) -->
+<script>
+// ═══════════════════════════════════════════════════════════════
+// HEALTH / GLP-1 PANEL + DOCUMENT INGESTION (wired to the encrypted fc2 store)
+// ═══════════════════════════════════════════════════════════════
+var AI_MODEL = 'claude-haiku-4-5-20251001';
+function _fc2Ready(){ return !!(window.fc2 && fc2.ready && fc2.repo && fc2.lib); }
+function _esc(s){ try{ return (typeof esc==='function')?esc(s):String(s==null?'':s).replace(/[<>&]/g,''); }catch(e){ return ''; } }
+
+// ─── GLP-1 / Health ───
+function openHealth(){ showScreen('health'); renderHealth(); }
+function glp1OptInToggle(on){ profile.glp1OptIn=!!on; store('profile',profile); renderHealth(); }
+
+function renderHealth(){
+  var b=document.getElementById('health-body'); if(!b) return;
+  if(!(window.fc2&&fc2.ready)){ b.innerHTML='<div style="color:var(--text3);padding:20px 0">Preparando almacenamiento seguro…</div>'; window.addEventListener('fc2-ready',renderHealth,{once:true}); return; }
+  if(!fc2.repo){ b.innerHTML='<div style="color:var(--amber);padding:20px 0">Almacenamiento no disponible en este dispositivo.</div>'; return; }
+  var recNote = fc2.recovery ? '<div style="color:var(--amber);font-size:12px;margin-bottom:12px">Modo recuperación (solo lectura): no se pueden añadir datos ahora.</div>' : '';
+  if(!(profile&&profile.glp1OptIn)){
+    b.innerHTML = recNote +
+      '<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px">'
+      +'<div style="font-weight:800;margin-bottom:6px">Seguimiento GLP-1 (opcional)</div>'
+      +'<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">Activa esto solo si usas un medicamento GLP-1 y quieres registrar episodios y dosis. La meta y la duración son independientes; la app no calcula fechas límite ni ritmos, no decide dosis y no juzga. Puedes desactivarlo cuando quieras sin perder tus datos.</div>'
+      +'<button class="btn btn-primary" onclick="glp1OptInToggle(true)">Activar seguimiento GLP-1</button>'
+      +'</div>';
+    return;
+  }
+  var L=fc2.lib;
+  var eps=fc2.repo.listByKind('glp1_episode').slice().sort(function(a,b){return String(b.data.startDate).localeCompare(String(a.data.startDate));});
+  var ep=eps[0]||null;
+  var html = recNote;
+
+  // Episode block
+  html += '<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:14px">';
+  if(ep){
+    var v=L.glp1.describeEpisode(ep);
+    html += '<div style="font-weight:800;margin-bottom:8px">Episodio actual</div>'
+      +_row('Inicio', _esc(v.startDate||'—'))
+      +_row('Medicamento', _esc(v.medicationName||'—'))
+      +_row('Meta', _esc((v.goal&&v.goal.note)||'—'))
+      +_row('Duración', v.durationWeeks!=null?(v.durationWeeks+' semanas'):'—')
+      +'<div style="font-size:11px;color:var(--text3);margin-top:8px">La meta y la duración son independientes; no se deriva una fecha límite ni un ritmo.</div>';
+  } else {
+    html += '<div style="font-weight:800;margin-bottom:10px">Nuevo episodio</div>'
+      +_fld('Fecha de inicio','<input id="ep-start" type="date" class="wm-input" style="text-align:left">')
+      +_fld('Medicamento (opcional)','<input id="ep-med" class="wm-input" style="text-align:left" placeholder="p. ej. semaglutida">')
+      +_fld('Meta (opcional, texto)','<input id="ep-goal" class="wm-input" style="text-align:left" placeholder="p. ej. sentirme con más energía">')
+      +_fld('Duración estimada en semanas (opcional)','<input id="ep-dur" type="number" min="1" class="wm-input" style="text-align:left">')
+      +'<button class="btn btn-primary" style="margin-top:6px" onclick="glp1CreateEpisode()">Crear episodio</button>';
+  }
+  html += '</div>';
+
+  // Dose block
+  if(ep){
+    var doses=fc2.repo.listByKind('glp1_dose').filter(function(d){return d.data.episodeId===ep.id;}).sort(function(a,b){return String(b.data.date).localeCompare(String(a.data.date));});
+    var adh=L.glp1.adherenceSummary(doses);
+    html += '<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:14px">'
+      +'<div style="font-weight:800;margin-bottom:8px">Dosis</div>'
+      +'<div style="font-size:12px;color:var(--text3);margin-bottom:10px">Registradas: '+adh.total+' · Tomadas: '+adh.taken+' · Omitidas: '+adh.missed+' (solo un registro de hechos; una dosis omitida no genera consejo de recuperación)</div>'
+      +_fld('Fecha','<input id="dose-date" type="date" class="wm-input" style="text-align:left">')
+      +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);margin:8px 0"><input id="dose-taken" type="checkbox" checked> Tomada</label>'
+      +'<button class="btn btn-primary" onclick="glp1AddDose(\''+ep.id+'\')">Registrar dosis</button>';
+    if(doses.length){
+      html += '<div style="margin-top:12px">'+doses.slice(0,12).map(function(d){return '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px"><span>'+_esc(d.data.date)+'</span><span style="color:'+(d.data.taken?'var(--green)':'var(--text3)')+'">'+(d.data.taken?'tomada':'omitida')+'</span></div>';}).join('')+'</div>';
+    }
+    html += '</div>';
+  }
+
+  // Observed weight trend (no projection)
+  var wl=(load('weightLog',[])||[]);
+  var pts=wl.map(function(e){return {date:e.date, kg:e.weight};}).filter(function(p){return typeof p.kg==='number'&&p.date;});
+  var tr=L.analytics.trendReport(pts);
+  html += '<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:14px">'
+    +'<div style="font-weight:800;margin-bottom:8px">Progreso de peso (observado)</div>';
+  if(tr.insufficient){ html += '<div style="font-size:13px;color:var(--text3)">Registra al menos dos pesos para ver el cambio observado. No se inventan tendencias.</div>'; }
+  else { html += _row('Cambio neto', tr.netChangeKg+' kg')+'<div style="font-size:11px;color:var(--text3);margin-top:8px">Cambios entre mediciones reales. No se proyecta una fecha de meta ni un ritmo prometido.</div>'; }
+  html += '</div>';
+
+  html += '<button class="btn btn-ghost" onclick="glp1OptInToggle(false)">Desactivar seguimiento (conserva los datos)</button>';
+  b.innerHTML = html;
+}
+function _row(k,v){ return '<div style="display:flex;justify-content:space-between;padding:5px 0;font-size:13px"><span style="color:var(--text2)">'+k+'</span><span style="font-weight:700">'+v+'</span></div>'; }
+function _fld(lbl,input){ return '<div style="margin-bottom:10px"><div style="font-size:12px;color:var(--text3);margin-bottom:4px">'+lbl+'</div>'+input+'</div>'; }
+
+async function glp1CreateEpisode(){
+  if(!_fc2Ready()||fc2.recovery){ showToast('Almacenamiento no disponible'); return; }
+  var start=(document.getElementById('ep-start')||{}).value;
+  if(!start){ showToast('La fecha de inicio es obligatoria'); return; }
+  var med=((document.getElementById('ep-med')||{}).value||'').trim();
+  var goal=((document.getElementById('ep-goal')||{}).value||'').trim();
+  var durV=parseInt((document.getElementById('ep-dur')||{}).value,10);
+  try{
+    var ep=fc2.lib.glp1.buildEpisode({ startDate:start, medicationName:med||null, goal: goal?{note:goal}:null, durationWeeks: isNaN(durV)?null:durV });
+    await fc2.repo.upsert([ep]); showToast('Episodio creado'); renderHealth();
+  }catch(e){ showToast('No se pudo crear: '+e.message); }
+}
+async function glp1AddDose(epId){
+  if(!_fc2Ready()||fc2.recovery){ showToast('Almacenamiento no disponible'); return; }
+  var date=(document.getElementById('dose-date')||{}).value;
+  if(!date){ showToast('La fecha es obligatoria'); return; }
+  var taken=!!(document.getElementById('dose-taken')||{}).checked;
+  try{
+    await fc2.repo.upsert([ fc2.lib.glp1.buildDoseEvent({ episodeId:epId, date:date, taken:taken }) ]);
+    showToast('Dosis registrada'); renderHealth();
+  }catch(e){ showToast('No se pudo registrar: '+e.message); }
+}
+
+// ─── Document ingestion ───
+function openDocs(){ showScreen('docs'); renderDocs(); }
+function renderDocs(){
+  var b=document.getElementById('docs-body'); if(!b) return;
+  if(!(window.fc2&&fc2.ready)){ b.innerHTML='<div style="color:var(--text3);padding:20px 0">Preparando…</div>'; window.addEventListener('fc2-ready',renderDocs,{once:true}); return; }
+  b.innerHTML =
+    '<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:14px">'
+    +'<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:12px">Sube un PDF de laboratorio o una foto (p. ej. una báscula de composición). La IA extrae los valores legibles con su cita; <b>tú confirmas cada uno</b> antes de guardarlo. Los datos del documento se envían a Anthropic para procesarlos; nada se guarda sin tu confirmación.</div>'
+    +_fld('Tipo de documento','<select id="doc-type" class="wm-input" style="text-align:left"><option value="lab_result">Laboratorio</option><option value="body_composition">Composición corporal (BIA)</option><option value="unknown">Otro</option></select>')
+    +_fld('Archivo (PDF o imagen)','<input id="doc-file" type="file" accept="application/pdf,image/*" class="wm-input" style="text-align:left">')
+    +'<button class="btn btn-primary" onclick="docsExtract()">Extraer datos</button>'
+    +'</div>'
+    +'<div id="docs-result"></div>';
+}
+function _fileToBase64(file){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ var s=String(r.result||''); res(s.slice(s.indexOf(',')+1)); }; r.onerror=rej; r.readAsDataURL(file); }); }
+
+async function docsExtract(){
+  if(!_fc2Ready()){ showToast('Almacenamiento no disponible'); return; }
+  if(!profile.apiKey){ showApiKeyModal(); return; }
+  var fin=document.getElementById('doc-file'); var f=fin&&fin.files&&fin.files[0];
+  if(!f){ showToast('Selecciona un archivo'); return; }
+  var kind=(f.type.indexOf('pdf')>=0)?'pdf':'image';
+  var res=document.getElementById('docs-result'); res.innerHTML='<div style="color:var(--text3);padding:12px 0">Extrayendo con IA…</div>';
+  try{
+    var dataBase64=await _fileToBase64(f);
+    var req=fc2.lib.ingestion.buildExtractionRequest({ documentType:(document.getElementById('doc-type')||{}).value||'unknown', files:[{kind:kind, mediaType:f.type, dataBase64:dataBase64}] });
+    var client=fc2.lib.aiClient.createClient({ getKey:function(){return profile.apiKey;}, model:AI_MODEL });
+    var resp=await client.messages({ system:req.system, messages:req.messages, max_tokens:req.max_tokens });
+    var ex=fc2.lib.ingestion.parseExtraction(fc2.lib.aiClient.textOf(resp));
+    window._pendingExtraction=fc2.lib.ingestion.toProposedRecords(ex);
+    renderExtractionResult(ex);
+  }catch(e){ res.innerHTML='<div style="color:var(--amber);padding:12px 0">No se pudo extraer: '+_esc(e.kind||e.message)+'</div>'; }
+}
+function renderExtractionResult(ex){
+  var res=document.getElementById('docs-result'); if(!res) return;
+  var props=window._pendingExtraction||[];
+  if(!props.length){ res.innerHTML='<div style="color:var(--text3);padding:12px 0">No se encontraron valores con cita verificable. '+(ex.limitations?_esc(ex.limitations):'')+'</div>'; return; }
+  var rows=props.map(function(p,i){
+    var d=p.data; var canon=d.canonical?(' → '+d.canonical.value+' '+d.canonical.unit):'';
+    return '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border)">'
+      +'<input type="checkbox" class="ext-chk" data-i="'+i+'" checked style="margin-top:3px">'
+      +'<div style="flex:1"><div style="font-weight:700;font-size:14px">'+_esc(d.rawLabel)+': '+_esc(String(d.originalValue))+' '+_esc(d.originalUnit||'')+canon+'</div>'
+      +'<div style="font-size:11px;color:var(--text3)">cita: "'+_esc((d.sourceRef&&d.sourceRef.quote)||'')+'" · confianza: '+_esc(d.confidence||'')+'</div></div></label>';
+  }).join('');
+  res.innerHTML='<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px">'
+    +'<div style="font-weight:800;margin-bottom:6px">Revisa y confirma</div>'
+    +'<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Desmarca lo que no sea correcto. Solo se guarda lo que confirmes.</div>'
+    +rows
+    +'<button class="btn btn-primary" style="margin-top:12px" onclick="docsConfirm()">Confirmar seleccionados</button>'
+    +(ex.limitations?'<div style="font-size:11px;color:var(--text3);margin-top:8px">Limitaciones: '+_esc(ex.limitations)+'</div>':'')
+    +'</div>';
+}
+async function docsConfirm(){
+  if(!_fc2Ready()||fc2.recovery){ showToast('Almacenamiento no disponible'); return; }
+  var props=window._pendingExtraction||[];
+  var sel=[]; document.querySelectorAll('.ext-chk').forEach(function(c){ if(c.checked){ var i=parseInt(c.getAttribute('data-i'),10); if(props[i]) sel.push(props[i]); } });
+  if(!sel.length){ showToast('No seleccionaste nada'); return; }
+  try{
+    await fc2.lib.ingestion.confirmObservations(fc2.repo, sel);
+    window._pendingExtraction=null;
+    document.getElementById('docs-result').innerHTML='<div style="color:var(--green);padding:12px 0">Guardado: '+sel.length+' observación(es) confirmada(s) en tu almacenamiento cifrado.</div>';
+    showToast('Observaciones guardadas');
+  }catch(e){ showToast('No se pudo guardar: '+e.message); }
+}
+</script>
 <script type="module" src="src/app/bootstrap.mjs"></script>
 </body>
 </html>
