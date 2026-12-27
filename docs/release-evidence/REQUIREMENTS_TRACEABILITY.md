@@ -5,6 +5,8 @@ PASS / FAIL / BLOCKED / NOT_RUN con evidencia (fecha, entorno, datos sintéticos
 
 Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real durante G1.
 
+> **Nota (ADR-0002):** No hay proxy ni servidor. Donde una fila dice `server`, léase ahora el **cliente de IA en la app** (`src/ai/`) con clave provista por el usuario y guardada solo en el store cifrado; las llamadas van directas a Anthropic. Los controles de seguridad de clave (nunca en build/logs/backup; solo en store cifrado; rotable; consentimiento previo) se mantienen.
+
 ## A — Datos / GLP-1 (02 §12). Acumulativos.
 
 | ID | Resumen | Módulo destino | Gate | Tipo | Estado |
@@ -26,7 +28,7 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | A15 | Chat con fuentes; reconoce faltantes; no obedece prompt injection en PDF | ai | G3 | Integ | PLANNED |
 | A16 | Consentimiento denegado/revocado; offline: manual, pendiente, sin reenvío | ai, storage, ui | G2 | Integ | PLANNED |
 | A17 | Archivo malicioso/inválido/enorme; XSS en nombres/IA no ejecuta | ingestion, ui (sanitize) | G2 | Integ | PLANNED |
-| A18 | Sin credenciales en navegador/HTML/storage/backup/logs/build; proxy auth | server, storage, ci | G1→G6 | Integ | PARTIAL: migración no importa secretos + ciphertext sin plaintext (tests); proxy/CI/escaneo de APK G3/G6 |
+| A18 | Sin credenciales hardcoded; clave del usuario solo en store cifrado; nunca en backup/logs/build/SW | ai, storage, ci | G1→G6 | Integ | PARTIAL: migración no importa secretos + ciphertext sin plaintext (tests); gestor de clave en store cifrado + escaneo de APK/logs G3/G6 (sin proxy, ADR-0002) |
 | A19 | Backup cifrado/restauración; corrupto no borra; borrado elimina derivados | storage | G1→G5 | Integ | PARTIAL: cifrado + modo recuperación (clave errónea/blob corrupto no borran) probado; backup/export y borrado-derivados G5 |
 | A20 | Cierre, reporte final, mantenimiento, nuevo episodio con historial | glp1, analytics | G5 | E2E | PLANNED |
 | A21 | Móvil/accesibilidad/fechas CR configurables/español; cámara; sin CLI | ui, adapters/android | G5 | Manual | PLANNED |

@@ -90,7 +90,7 @@ G0 baseline ✓ → G1 fundaciones (dominio/repo, migración, proxy auth, retira
 
 1. **Red — permitir `dl.google.com`** — ✅ **RESUELTO** (aprobado 2026-12-27). SDK/Google Maven accesibles. Queda provisionar el SDK y validar la compilación en G1.
 2. **Custodia de la clave de firma de release** (`SIGNING_PENDING`). El APK de release debe firmarse con la clave del propietario, conservada fuera del repo/CI, con copia de recuperación; se documenta la huella del certificado, nunca la clave. No se generará una clave de producción sin coordinar custodia (06 §Firma). Para gates internos basta un debug/clave de desarrollo claramente etiquetada como NO producción.
-3. **Proxy IA + presupuesto Anthropic** (infraestructura/costo/credencial). El proxy requiere un servidor del propietario, clave de servidor y presupuesto de API. Si no existe infraestructura, se entrega setup de un paso + `.env.example` sin secretos; no se promete servicio desplegado. La app funciona manualmente sin IA.
+3. **Acceso a IA** — ✅ **RESUELTO** (ADR-0002, 2026-12-27): sin proxy ni servidor. APK autónomo; el usuario introduce su propia clave Anthropic, guardada solo en el store cifrado del dispositivo; llamadas directas a Anthropic. No queda bloqueo de infraestructura/presupuesto; el costo es el uso normal de API con la clave del propietario. La app funciona manualmente sin IA.
 4. **Prueba en dispositivo** (`DEVICE_TEST_PENDING`). N12/N15 requieren un Android físico del propietario (y tablet si desea). En este entorno no hay dispositivo; se usará emulador donde sea posible y se declarará lo pendiente.
 5. **Dirección visual (05)** — los tokens Performance Intelligence son propuesta; se confirmará con capturas de app real antes del rediseño total; las fundaciones pueden avanzar.
 
