@@ -10,7 +10,7 @@ No incluye datos reales, PHI, claves, documentos del propietario ni fixtures con
 | `adr/` | Architecture Decision Records. |
 | *(siguientes gates)* | `ENVIRONMENT.md`, `MIGRATION_PLAN.md`, resultados de tests por fecha/entorno, capturas de app real (sin PHI), salida `apksigner`, hashes de build, riesgos remanentes. |
 
-**Estado actual:** G0 completo (análisis). **G1 Incremento 1**: pipeline de build Android reproducible, APK debug firmado y verificado (`G1_BUILD.md`). **G1 Incremento 2**: núcleo dominio/almacenamiento/migración cifrada con 25 pruebas unitarias en verde (`G1_FOUNDATIONS.md`) + retirada verificada de directivas de IA inseguras (`SAFETY_REMEDIATION.md`). Pendiente en G1/G2: cableado del repositorio cifrado en la app + adaptador Android Keystore. `SIGNING_PENDING` (release), `DEVICE_TEST_PENDING` (propietario).
+**Estado actual:** G0 completo (análisis). **G1 Incremento 1**: pipeline de build Android reproducible, APK debug firmado y verificado (`G1_BUILD.md`). **G1 Incremento 2**: núcleo dominio/almacenamiento/migración cifrada con 25 pruebas unitarias en verde (`G1_FOUNDATIONS.md`) + retirada verificada de directivas de IA inseguras (`SAFETY_REMEDIATION.md`). **G2 Incremento 1**: repositorio cifrado + migración de primer arranque cableados y verificados en navegador; adaptador Android Keystore compilado en el APK (`G2_STORAGE.md`). Pendiente: corte de la UI al store canónico, runtime del Keystore en dispositivo, y características de IA (decisión de proxy/presupuesto del propietario). `SIGNING_PENDING` (release), `DEVICE_TEST_PENDING` (propietario).
 
 **Rango de commits:** desde `e20589886…` (baseline v1.1.0). Rama de trabajo `feature/fitcoach-2.0`; la rama/base original se conserva hasta aprobación de merge.
 

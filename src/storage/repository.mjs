@@ -8,17 +8,25 @@
 // — it never silently resets to empty (doc 02 §10: read-only recovery, not wipe).
 
 import { emptySnapshot, SCHEMA_VERSION } from '../domain/records.mjs';
-import { seal, open } from './crypto.mjs';
+import { passphraseCipher, keyCipher } from './crypto.mjs';
 
 const STORE_KEY = 'fc2_store';
 
 export class RepositoryError extends Error {}
 export class RecoveryModeError extends RepositoryError {}
 
+/** Accept a passphrase string, a {seal,open} cipher, or a raw CryptoKey. */
+function toCipher(secret) {
+  if (typeof secret === 'string') return passphraseCipher(secret);
+  if (secret && typeof secret.seal === 'function' && typeof secret.open === 'function') return secret;
+  if (secret) return keyCipher(secret); // assume CryptoKey
+  throw new RepositoryError('Repository needs a passphrase, cipher, or key');
+}
+
 export class Repository {
-  constructor(kv, passphrase, { storeKey = STORE_KEY } = {}) {
+  constructor(kv, secret, { storeKey = STORE_KEY } = {}) {
     this._kv = kv;
-    this._pass = passphrase;
+    this._cipher = toCipher(secret);
     this._key = storeKey;
     this._snapshot = null;
     this._recovery = false;
@@ -34,7 +42,7 @@ export class Repository {
     try { envelope = JSON.parse(raw); }
     catch (e) { this._recovery = true; throw new RecoveryModeError('store blob is not valid JSON'); }
     try {
-      this._snapshot = await open(envelope, this._pass);
+      this._snapshot = await this._cipher.open(envelope);
     } catch (e) {
       this._recovery = true;
       throw new RecoveryModeError('could not decrypt store (wrong key or tampered data)');
@@ -70,7 +78,7 @@ export class Repository {
     draft.meta = draft.meta || {};
     draft.meta.revision = (this._snapshot.meta?.revision || 0) + 1;
     draft.meta.updatedAt = new Date().toISOString();
-    const envelope = await seal(draft, this._pass);
+    const envelope = await this._cipher.seal(draft);
     await this._kv.setItem(this._key, JSON.stringify(envelope));  // atomic single write
     this._snapshot = draft;                     // only now is in-memory state advanced
     return this.getSnapshot();
