@@ -17,6 +17,7 @@ Esta es la pieza de mayor riesgo del programa (¿se puede construir y firmar un 
 
 Artefacto: `android/app/build/outputs/apk/debug/app-debug.apk` · 4.1 MB · `versionName 2.0.0` / `versionCode 20000`
 SHA-256 (rebuild 2026-12-27, con módulos G2–G4): `9afd139e9af97194de6ec168ebcf4beed35f3ae238ba10a15d212881e53550f5`
+SHA-256 (rebuild 2026-12-27, con cutover de seguridad pass 1+2): `827616044084166e6f9a25bcf8b52db0cf20f24f1374b998621c4342bb4a58a6`
 SHA-256 (build previo 2.0.0): `effd81a658884a8246173477701d2f0152f5265aed8bd9d999507c92ef83bbbc`
 
 **Rebuild 2026-12-27:** `apksigner verify` exit 0, **v1=true, v2=true**; los **10 módulos canónicos** (ai/ingestion/glp1/analytics/training/nutrition) están en `assets/public/src/` del APK; el **plugin `SecureKey`** (Android Keystore) está en el dex (`classes4.dex`) y registrado en `MainActivity.onCreate`. Confirma que todo el trabajo G2–G4 ensambla y firma en un APK.
