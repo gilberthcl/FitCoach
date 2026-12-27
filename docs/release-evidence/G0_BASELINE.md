@@ -41,10 +41,10 @@ El repositorio coincide con la base documentada en 02 §2. No hay `AGENTS.md`. L
 | services.gradle.org | distribución Gradle | ✅ 200 |
 | plugins.gradle.org | plugins Gradle | ✅ 200 |
 | repo.maven.apache.org | Maven Central | ⚠️ 429 (rate limit transitorio; alcanzable) |
-| **dl.google.com** | **SDK Android + Android Gradle Plugin + Google Maven (androidx)** | ❌ **403 — BLOQUEADO por allowlist** |
+| **dl.google.com** | **SDK Android + Android Gradle Plugin + Google Maven (androidx)** | ✅ **permitido** (aprobado por el propietario el 2026-12-27): root 302, `commandlinetools-linux …zip` 200, `…/maven2/com/android/tools/build/gradle/maven-metadata.xml` 200 |
 
-### Estado de build: `BUILD_BLOCKED`
-No es posible instalar el SDK de Android ni resolver el Android Gradle Plugin / artefactos `google()` mientras `dl.google.com` esté bloqueado. **Requerimiento exacto para desbloquear:** permitir el host `dl.google.com` en la configuración de red del entorno (una sola decisión del propietario; se solicita por tarjeta del sistema, no por chat). `maven.google.com` se sirve desde `dl.google.com`, de modo que ese único host cubre SDK y Google Maven. Si tras permitirlo aparecieran subhosts adicionales, se reportarán con evidencia.
+### Estado de build: host desbloqueado — SDK/compilación pendientes de validar en G1
+El bloqueo de red quedó resuelto: `dl.google.com` cubre SDK y Google Maven. **Aún no se ha provisto el SDK ni compilado nada**, por lo que el build sigue sin verificar: el SDK command-line tools se instalará, se aceptarán licencias y se fijará la matriz de versiones (Capacitor/AGP/Gradle/JDK/platform/build-tools) en G1, con evidencia. Dispositivo físico sigue ausente (`DEVICE_TEST_PENDING`); emulador por evaluar. No se declarará ningún APK «listo» hasta verificación con `apksigner`, instalación y checksum (06 §Compilación).
 
 No se declarará ningún APK «listo» hasta verificación con `apksigner`, instalación y checksum (06 §Compilación).
 
@@ -88,7 +88,7 @@ G0 baseline ✓ → G1 fundaciones (dominio/repo, migración, proxy auth, retira
 
 ## 8. Decisiones del propietario requeridas (bloqueos reales / irreversibles / costo / credenciales)
 
-1. **Red — permitir `dl.google.com`** (bloqueo de build). Sin esto no hay SDK ni APK. Se solicita por tarjeta del sistema.
+1. **Red — permitir `dl.google.com`** — ✅ **RESUELTO** (aprobado 2026-12-27). SDK/Google Maven accesibles. Queda provisionar el SDK y validar la compilación en G1.
 2. **Custodia de la clave de firma de release** (`SIGNING_PENDING`). El APK de release debe firmarse con la clave del propietario, conservada fuera del repo/CI, con copia de recuperación; se documenta la huella del certificado, nunca la clave. No se generará una clave de producción sin coordinar custodia (06 §Firma). Para gates internos basta un debug/clave de desarrollo claramente etiquetada como NO producción.
 3. **Proxy IA + presupuesto Anthropic** (infraestructura/costo/credencial). El proxy requiere un servidor del propietario, clave de servidor y presupuesto de API. Si no existe infraestructura, se entrega setup de un paso + `.env.example` sin secretos; no se promete servicio desplegado. La app funciona manualmente sin IA.
 4. **Prueba en dispositivo** (`DEVICE_TEST_PENDING`). N12/N15 requieren un Android físico del propietario (y tablet si desea). En este entorno no hay dispositivo; se usará emulador donde sea posible y se declarará lo pendiente.
@@ -97,6 +97,6 @@ G0 baseline ✓ → G1 fundaciones (dominio/repo, migración, proxy auth, retira
 ## 9. Límites y honestidad de estado
 
 - Ningún módulo de G1–G6 está implementado en G0. No se declara nada «terminado» con solo UI/mocks/prompts.
-- No se ha construido ni firmado APK. Estado de build: `BUILD_BLOCKED` (host). Firma: `SIGNING_PENDING`. Dispositivo: `DEVICE_TEST_PENDING`.
+- No se ha construido ni firmado APK. Host de build desbloqueado; SDK/compilación **sin validar todavía**. Firma: `SIGNING_PENDING`. Dispositivo: `DEVICE_TEST_PENDING`.
 - No se afirma cumplimiento HIPAA/RGPD ni aprobación como dispositivo médico. Uso personal de bienestar.
 - Los datos reales del propietario se cargan solo desde el flujo privado de la app, nunca por modificación del repositorio ni enviados a la auditoría.
