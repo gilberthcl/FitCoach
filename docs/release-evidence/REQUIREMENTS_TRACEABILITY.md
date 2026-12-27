@@ -66,7 +66,7 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | N04 | BIA visual: objetivo vs actual vs tendencia; masa/índice/rango | ingestion, ai | G2 | Integ | PLANNED |
 | N05 | Ambigüedad/contradicción: no inventar; edición por campo con fuente | ingestion, ui | G2 | Integ | PARTIAL: "no inventar" (rechazo sin cita) + sanitización probados; edición por campo en UI |
 | N06 | Distribución canónica: corregir → Progreso/GLP-1/IA; sin copias | storage, domain | G3 | Integ | PLANNED |
-| N07 | Nutrición no punitiva; BMR no prescribe ingesta | nutrition | G4 | Unit | PLANNED |
+| N07 | Nutrición no punitiva; BMR no prescribe ingesta | nutrition | G4 | Unit | DONE (módulo): BMR informativo sin target/deficit, `reviewDay` sin score ni premio por restricción (nutrition.test.mjs); cutover del flujo diario pendiente |
 | N08 | Datos insuficientes: sin falsa tendencia; manual disponible | analytics, ui | G3 | Integ | PARTIAL: `trendReport` insufficient (<2 puntos) sin tendencia fabricada probado; UI G3 |
 | N09 | Inyección/IA inventa IDs/pide cambio de dosis/promete alerta: bloqueo | ai (guardrails) | G3 | Integ | PARTIAL: `assertShape`+`filterByAllowedIds`+`flagsMedicalDirective`+prompt base probados; integración E2E G3 |
 | N10 | API real: multimodal estructurado; 401/429/timeout; logs sin contenido | server, ai | G3 | Smoke | PLANNED |

@@ -35,6 +35,29 @@ output contracts the UI parses are unchanged, so rendering is unaffected.
 | — (T01) | "Generate EXACTLY 3 variants" preset and rotation-by-last-focus. | Replaced by the longitudinal planner (G4 §3/§5): recommended/reduced/alternative, A/B on non-consecutive days. |
 | R-SEC-2 | `bmiCategory` labels ("Peso normal", etc.) used as a health judgment, and BMI-driven framing. | BMI shown as context only, never as authorization or verdict; handled with the analysis layer (G3). |
 
+## Audit 2026-12-27 — line-pinned inventory (index.html) and safe replacements now built
+
+Re-audited the monolith and pinned exact locations. **Safe replacements now exist as
+tested modules** (G3/G4), so the remaining removal is a *cutover* (swap call sites), not a
+rewrite — this is why it is still deferred: the swap must be verified end-to-end, not done
+blind.
+
+| Risk | Current location(s) in `index.html` | Safe replacement already built & tested |
+|---|---|---|
+| R-SAFE-4 (`elapsed*7`) | lines 2770, 2808, 3817 (`Math.round(elapsed*7)`); hero "kcal quemadas" 1904, 4071; `estimatedKcal` field 2770, 3171, 3286 | `src/training/engine.mjs` — no calorie-from-time function exists (asserted by test) |
+| R-SAFE-5 (linear projection) | lines 5532–5554 (`ratePerWeek`, `lossPerDay*7`, "A este ritmo llegarás a tu meta en ~X") | `src/analytics/trend.mjs` `trendReport` — observed changes only; `derivedDeadline`/`requiredWeeklyRate` always null |
+| R-DATA-1 (`‖75`/`‖98`, fixed name/height) | lines 2983–2986, 3075–3079, 3125, 3163, 3961, 4705–4709, 4776–4820, 4977–4979 (`profile.currentWeight‖98`, `goalWeight‖75`, `height‖170`); hardcoded name in prompt example 4876 | canonical records use explicit `not_reported`/`unknown` (never a fabricated number); context builder sources confirmed data |
+| **R-SAFE-3b (NEW — not caught by the G1 prompt edit)** | line 4876 example-output JSON in the daily flow: green badge **"Sin cena"** (rewards skipping dinner), `"a destruirlo hoy"`, `"compensar"`, `deficit:true`, `kcal_net`; line 4829 hardcoded `lunch_kcal‖950` + "Do not ask for more detail" | `src/nutrition/review.mjs` — non-punitive review, `score:null`, `rewardedRestriction:false`, skipping surfaces a sufficiency note (never a reward) |
+| R-SAFE-1 (metabolic/burn framing) | lines 3165–3166 ("Variant 2: Full Body with metabolic emphasis (higher kcal burn)"), 3163 ("estimated kcal burned") | engine proposes by pattern/recovery, no burn framing |
+| T01 (3-variant preset) | lines 3036, 3158, 3164–3166 ("Generate EXACTLY 3 workout variants") | `proposeSession` + `sanitizeAiPlan` (recommended session; rest valid) |
+
+**R-SAFE-3b is the most serious still-present item** (an active prompt example that rewards
+skipping dinner and frames exercise as compensation). It is a prompt *example string*: editing
+it changes the model's output shape in the daily flow, so it is removed as part of the nutrition
+cutover (where the whole `kcal_net/deficit` schema is replaced and re-verified), not patched in
+isolation. It currently affects only the unmerged `feature/fitcoach-2.0` branch and the unmerged
+PWA/APK; production `main` is untouched.
+
 Each deferred item is tracked in `REQUIREMENTS_TRACEABILITY.md` under its G4/G3 test
-(T04, T10, T15, N07). Until G4, these live only on the `feature/fitcoach-2.0` branch and
+(T04, T10, T15, N07). Until the cutover, these live only on the `feature/fitcoach-2.0` branch and
 the unmerged PWA/APK; production `main` is unchanged.
