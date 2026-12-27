@@ -5,7 +5,7 @@
   "type": "module",
   "description": "FitCoach 2.0 — Performance Intelligence (Capacitor Android + PWA)",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test 'tests/**/*.test.mjs'",
     "build:web": "node scripts/build-web.mjs",
     "sync": "npm run build:web && cap sync android",
     "apk:debug": "npm run sync && cd android && ./gradlew assembleDebug"

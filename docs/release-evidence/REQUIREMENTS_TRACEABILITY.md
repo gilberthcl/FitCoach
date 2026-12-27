@@ -10,7 +10,7 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | ID | Resumen | Módulo destino | Gate | Tipo | Estado |
 |---|---|---|---|---|---|
 | A01 | GLP-1 opt-in; fitness sin tratamiento conserva flujos | glp1, ui, domain | G3 | E2E | PLANNED |
-| A02 | Migración backup legado; conteos/IDs; 2× sin duplicar; fallo no borra | storage, scripts/migrate | G1 | Integ | PLANNED |
+| A02 | Migración backup legado; conteos/IDs; 2× sin duplicar; fallo no borra | storage, scripts/migrate | G1→G2 | Integ | PARTIAL: núcleo probado (migration.test.mjs: no-dup, no-destructivo, conteos); integración en app/APK G2 |
 | A03 | Dos perfiles sintéticos; sin PHI ajena por default; meta afecta vistas sin tocar baseline | domain, ui | G1 | Integ | PLANNED |
 | A04 | PDF 5 páginas: campos/unidades vs ground truth | ingestion, ai | G2 | Integ | PLANNED |
 | A05 | Foto BIA: ejes/objetivo/medido/%‑kg; OCR dudoso a revisión | ingestion, ai | G2 | Integ | PLANNED |
@@ -26,8 +26,8 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | A15 | Chat con fuentes; reconoce faltantes; no obedece prompt injection en PDF | ai | G3 | Integ | PLANNED |
 | A16 | Consentimiento denegado/revocado; offline: manual, pendiente, sin reenvío | ai, storage, ui | G2 | Integ | PLANNED |
 | A17 | Archivo malicioso/inválido/enorme; XSS en nombres/IA no ejecuta | ingestion, ui (sanitize) | G2 | Integ | PLANNED |
-| A18 | Sin credenciales en navegador/HTML/storage/backup/logs/build; proxy auth | server, storage, ci | G1 | Integ | PLANNED |
-| A19 | Backup cifrado/restauración; corrupto no borra; borrado elimina derivados | storage | G1/G5 | Integ | PLANNED |
+| A18 | Sin credenciales en navegador/HTML/storage/backup/logs/build; proxy auth | server, storage, ci | G1→G6 | Integ | PARTIAL: migración no importa secretos + ciphertext sin plaintext (tests); proxy/CI/escaneo de APK G3/G6 |
+| A19 | Backup cifrado/restauración; corrupto no borra; borrado elimina derivados | storage | G1→G5 | Integ | PARTIAL: cifrado + modo recuperación (clave errónea/blob corrupto no borran) probado; backup/export y borrado-derivados G5 |
 | A20 | Cierre, reporte final, mantenimiento, nuevo episodio con historial | glp1, analytics | G5 | E2E | PLANNED |
 | A21 | Móvil/accesibilidad/fechas CR configurables/español; cámara; sin CLI | ui, adapters/android | G5 | Manual | PLANNED |
 | A22 | Costos sin texto sensible; límites; retry no duplica; IA fallida no confirma | server, ai | G3 | Integ | PLANNED |

@@ -1945,9 +1945,9 @@ body{
 
         <!-- Projection card -->
         <div class="projection-card">
-          <div class="proj-row"><span class="proj-label">Peso inicial</span><span class="proj-val" id="proj-start">98 kg</span></div>
+          <div class="proj-row"><span class="proj-label">Peso inicial</span><span class="proj-val" id="proj-start">— kg</span></div>
           <div class="proj-row"><span class="proj-label">Peso actual</span><span class="proj-val" id="proj-current">— kg</span></div>
-          <div class="proj-row"><span class="proj-label">Peso objetivo</span><span class="proj-val" id="proj-goal">75 kg</span></div>
+          <div class="proj-row"><span class="proj-label">Peso objetivo</span><span class="proj-val" id="proj-goal">—</span></div>
           <div class="proj-row"><span class="proj-label">IMC actual</span><span class="proj-val" id="proj-bmi">—</span></div>
           <div class="proj-row"><span class="proj-label">Faltan perder</span><span class="proj-val good" id="proj-remaining">— kg</span></div>
           <div class="proj-row"><span class="proj-label">Ritmo semanal</span><span class="proj-val" id="proj-rate">—</span></div>
@@ -3143,15 +3143,13 @@ async function generateWorkouts(dayData){
     '## RECENT SESSION HISTORY',
     recentSummary||'No sessions yet — this is the first workout.',
     '',
-    '## FAT LOSS SCIENCE RULES (apply to all 3 variants)',
-    '1. Prioritize COMPOUND movements (multi-joint) over isolation — burns 3-5x more calories',
-    '2. Include at least 1 metabolic conditioning exercise (circuit-style, minimal rest) per workout',
-    '3. For BMI > 30: avoid plyometrics with landing impact, protect knees and ankles, no running in place for >30s',
-    '4. Rest periods: beginners 45-60s, intermediate 30-45s. Shorter rest = more fat burn',
-    '5. Rep range for fat loss: 12-15 reps at moderate intensity beats 6-8 heavy reps',
-    '6. Each workout MUST have at least 1 lower body compound (squats/lunges/bridges) — legs are the biggest calorie-burning muscle group',
-    '7. Core activation every session — improves posture and daily calorie burn',
-    '8. Target 200-280 kcal per 30-minute session at this weight and level',
+    '## TRAINING PRINCIPLES (apply to all variants)',
+    '1. Prioritize good technique and controlled, joint-friendly movements.',
+    '2. Keep impact low; for higher BMI or beginners avoid jumping/plyometrics and protect knees, ankles and back.',
+    '3. Progress only when execution is comfortable and recovery is good, not by calendar, by weight, or by how someone feels on a single day.',
+    '4. Choose rest periods that support good technique and recovery; never shorten rest to burn more.',
+    '5. Balance the body across sessions (legs, push, pull, core) and include gentle mobility.',
+    '6. Never prescribe exercise to compensate for food, and never promise a specific calorie burn.',
     '',
     '## AVAILABLE EXERCISES',
     exList,
@@ -4723,7 +4721,7 @@ async function scoreDay(dayData){
     'Ate out: '+(dayData.ate_out||'no')+(dayData.ate_out_desc?' - '+dayData.ate_out_desc:''),
     'Walk yesterday: '+(dayData.walk_yday||'no')+(dayData.walk_duration?' '+dayData.walk_duration+'min '+(dayData.walk_type||''):''),
     'Hardcoded kcal IN: '+(dayData.hardcoded_kcal_in||0)+', Hardcoded kcal OUT: '+(dayData.hardcoded_kcal_out||0),
-    'SCORING: bread(-8),OJ per glass(-5),ate out(-15),excess carbs(-10),snack little(-8) lot(-18),sleep<6h(-15),sleep<=4(-10),water<2 bottles(-10),2-3 bottles(-5),jet>=2(-8). Bonuses: no dinner(+10),walk 45min+(+15),walk 30min(+10),water>=4 bottles(+8),3 bottles(+4),no snack(+5),no bread(+5),no OJ(+5),sleep>=7(+10),no eating out(+8).',
+    'DAY REVIEW: Review yesterday supportively as overall adequacy of hydration, movement and rest. Do NOT reward skipping meals or eating less, and do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
     'Calculate calories for breakfast_desc, dinner_desc, ate_out_desc. Lunch is already '+( dayData.lunch_kcal||950)+' kcal.',
     'Total kcal_in_total = hardcoded_kcal_in + lunch_kcal + breakfast_kcal + dinner_kcal + ate_out_kcal.',
     'Return ONLY: {"score":75,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":350,"kcal_in_lunch":950,"kcal_in_total":1580,"kcal_out_exercise":0,"kcal_out_walk":220,"kcal_out_total":220,"kcal_net":-1360,"deficit":false,"summary":"Una oración en español.","coach_message":"Mensaje para Gilberth.","badges":[{"text":"Ejemplo","type":"green"}],"ai_kcal_breakdown":{"breakfast_kcal":350,"dinner_kcal":0,"ate_out_kcal":0}}'
@@ -4855,20 +4853,19 @@ async function scoreAndGenerate(dayData){
     'MUSCLE GROUP REQUIRED TODAY: '+suggestedFocus+' (last session was '+lastFocus+')',
     'Recent sessions: '+( recentSummary||'None yet'),
     '',
-    '## FAT LOSS RULES',
-    '1. Compound movements first (burn 3-5x more)',
-    '2. Legs in every session (biggest calorie-burning group)',
-    '3. If sleep was under 6h or feeling=low: reduce intensity 20%, focus on form, shorter sessions',
-    '4. 12-15 reps for fat loss, rest 40-55s',
-    '5. Target 180-280 kcal per 30-min session at this weight',
-    '6. If athlete ate out or excess carbs yesterday: add 1 extra metabolic exercise to offset',
+    '## TRAINING PRINCIPLES',
+    '1. Prioritize good technique and controlled, joint-friendly movements.',
+    '2. If sleep was short or energy is low: reduce intensity, shorten the session, favor mobility or rest.',
+    '3. Choose rep ranges and rest that suit the person and support recovery.',
+    '4. Rest and lighter days are valid outcomes, not failures.',
+    '5. Never prescribe exercise to compensate for food, and never promise a calorie burn.',
     '',
     '## AVAILABLE EXERCISES',
     exList,
     '',
     '## SCORING METHODOLOGY',
-    'Score 0-100 for YESTERDAY. Deductions: bread (-8), excess OJ per glass (-5), ate out (-15), excess carbs (-10), night snack little (-8) lot (-18), sleep <6h (-15), sleep score ≤4 (-10), water <2 bottles (-10), water 2-3 bottles (-5), jet ≥2 (-8).',
-    'Bonuses: no dinner (+10), walk 45min+ (+15), walk 30min (+10), water ≥4 bottles (+8), water 3 bottles (+4), no night snack (+5), no bread (+5), no OJ (+5), sleep ≥7 (+10), no eating out (+8).',
+    'Review YESTERDAY supportively on a 0-100 scale as overall adequacy of hydration, movement and rest.',
+    'Do NOT reward skipping meals or eating less; do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
     'Grade: 90-100=A, 75-89=B, 60-74=C, 45-59=D, <45=F.',
     '',
     '## FOR AI-CALCULATED CALORIES (use standard nutritional values)',
