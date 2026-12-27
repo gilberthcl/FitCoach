@@ -3273,6 +3273,7 @@ async function generateWorkouts(dayData){
     var workouts = parsed.workouts || parsed;
     if(!Array.isArray(workouts)) workouts = [workouts];
     workouts = deepStripEmoji(workouts);
+    workouts = _scrubAiContent(workouts);  // strip compensatory/deficit fields + XSS-sanitize
 
     // Cache
     var bundle = { workouts: workouts, generatedAt: new Date().toISOString() };
@@ -4800,7 +4801,7 @@ async function scoreDay(dayData){
   var raw = data.content[0].text.replace(/```json\s*/gi,'').replace(/```\s*/g,'').trim();
   var m = raw.match(/\{[\s\S]*\}/);
   if(!m) throw new Error('JSON inválido');
-  return JSON.parse(m[0]);
+  return _scrubAiContent(JSON.parse(m[0]));  // strip compensatory/deficit + XSS-sanitize
 }
 
 async function startGenFromSummary(){
@@ -4968,6 +4969,7 @@ async function scoreAndGenerate(dayData){
   if(!jsonMatch) throw new Error('Respuesta inválida de Claude');
   var parsed = JSON.parse(jsonMatch[0]);
   parsed = deepStripEmoji(parsed);
+  parsed = _scrubAiContent(parsed);  // strip compensatory/deficit + XSS-sanitize
 
   // Save day score to daylog — use dayData.dateKey not wizData (may differ)
   // Use pre-calculated score if stats were already run, else Claude's score
@@ -6436,6 +6438,25 @@ async function checkForUpdate(){
 // ═══════════════════════════════════════════════════════════════
 var AI_MODEL = 'claude-haiku-4-5-20251001';
 function _fc2Ready(){ return !!(window.fc2 && fc2.ready && fc2.repo && fc2.lib); }
+
+// Defense-in-depth on model output: drop compensatory/deficit framing and
+// XSS-sanitize every string, whatever shape the AI returns. estimatedKcal is a
+// labeled optional estimate and is preserved; compensation/deficit are not.
+var _AI_FORBIDDEN = ['compensate','compensation','deficit','burnTarget','caloriesBurned','kcalBurn','kcal_net','compensatory'];
+function _san(s){ try{ return (window.fc2&&fc2.lib&&fc2.lib.guardrails)?fc2.lib.guardrails.sanitizeText(s):String(s).replace(/<[^>]*>/g,'').replace(/[<>]/g,''); }catch(e){ return String(s); } }
+function _scrubAiContent(node){
+  if(Array.isArray(node)) return node.map(_scrubAiContent);
+  if(node && typeof node==='object'){
+    var out={};
+    Object.keys(node).forEach(function(k){
+      if(_AI_FORBIDDEN.indexOf(k)>=0) return;
+      var v=node[k];
+      out[k] = (typeof v==='string') ? _san(v) : _scrubAiContent(v);
+    });
+    return out;
+  }
+  return node;
+}
 function _esc(s){ try{ return (typeof esc==='function')?esc(s):String(s==null?'':s).replace(/[<>&]/g,''); }catch(e){ return ''; } }
 
 // ─── GLP-1 / Health ───
