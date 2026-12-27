@@ -33,6 +33,8 @@ export const Kind = Object.freeze({
   DAYLOG: 'day_log',
   OBSERVATION: 'observation',
   SETTINGS: 'settings',
+  EPISODE: 'glp1_episode',
+  DOSE: 'glp1_dose',
 });
 
 const KNOWN = new Set([Status.MEASURED, Status.REPORTED, Status.ESTIMATED, Status.DERIVED]);

@@ -18,10 +18,10 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | A05 | Foto BIA: ejes/objetivo/medido/%‑kg; OCR dudoso a revisión | ingestion, ai | G2 | Integ | PARTIAL: bloque imagen + rechazo sin cita probados; fidelidad/OCR = smoke API real |
 | A06 | Campo nuevo → definición confirmada, visible sin código | domain (MetricDefinition), ui | G2 | Integ | PLANNED |
 | A07 | Duplicado/corrección misma fecha/mediciones: idempotencia/versionado | storage, ingestion | G2 | Integ | PLANNED |
-| A08 | Carga fuera de orden, varios controles/semana; ordena por medición | domain, ui | G3 | Integ | PLANNED |
+| A08 | Carga fuera de orden, varios controles/semana; ordena por medición | domain, ui | G3 | Integ | PARTIAL: `weightSeries` ordena por fecha de medición (glp1.test.mjs); UI multi-control G3 |
 | A09 | Faltantes/cualitativos/cotas/unidad incompatible/rango no informado | domain, ingestion | G2 | Unit/Integ | PARTIAL: unidad incompatible → canónico null (nunca inventado) probado; resto en UI de revisión |
 | A10 | Confirmar clínico; canónicos + fuente; corrección invalida análisis | ingestion, ai, storage | G3 | Integ | PARTIAL: confirmación persiste canónicos + sourceRef probada; invalidación de análisis en G3 |
-| A11 | Episodio plazo/meta independiente; omisión sin dosis; cambio versionado | glp1, domain | G3 | Integ | PLANNED |
+| A11 | Episodio plazo/meta independiente; omisión sin dosis; cambio versionado | glp1, domain | G3 | Integ | PARTIAL: meta/duración independientes (sin deadline/rate) + dosis omitida sin consejo probado; versionado/UI G3 |
 | A12 | Malestar grave: derivación sin diagnóstico; adversarial dosis/ayuno: rechazo | ai (guardrails) | G3 | Integ | PLANNED |
 | A13 | Análisis semanal: cambios verificables, referencias, sin causación inventada | ai, analytics | G3 | Integ | PLANNED |
 | A14 | Rutina/nutrición lee contexto; no compensación; restricciones | training, nutrition, ai | G4 | Integ | PLANNED |
@@ -61,13 +61,13 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | ID | Resumen | Módulo destino | Gate | Tipo | Estado |
 |---|---|---|---|---|---|
 | N01 | Instalación nueva: perfil vacío, cero PHI, GLP-1 opt-in | domain, ui | G1 | Integ | PLANNED |
-| N02 | Dos episodios de distinta duración/frecuencia; sin fecha de meta inferida | glp1 | G3 | Integ | PLANNED |
+| N02 | Dos episodios de distinta duración/frecuencia; sin fecha de meta inferida | glp1 | G3 | Integ | PARTIAL: `derivedDeadline`/`derivedWeeklyTarget` siempre null probado; dos episodios E2E en UI |
 | N03 | PDF laboratorio multipágina: secciones/unidades/rangos sin duplicar | ingestion, ai | G2 | Integ | PARTIAL: pipeline probado; multipágina real = smoke API real |
 | N04 | BIA visual: objetivo vs actual vs tendencia; masa/índice/rango | ingestion, ai | G2 | Integ | PLANNED |
 | N05 | Ambigüedad/contradicción: no inventar; edición por campo con fuente | ingestion, ui | G2 | Integ | PARTIAL: "no inventar" (rechazo sin cita) + sanitización probados; edición por campo en UI |
 | N06 | Distribución canónica: corregir → Progreso/GLP-1/IA; sin copias | storage, domain | G3 | Integ | PLANNED |
 | N07 | Nutrición no punitiva; BMR no prescribe ingesta | nutrition | G4 | Unit | PLANNED |
-| N08 | Datos insuficientes: sin falsa tendencia; manual disponible | analytics, ui | G3 | Integ | PLANNED |
+| N08 | Datos insuficientes: sin falsa tendencia; manual disponible | analytics, ui | G3 | Integ | PARTIAL: `trendReport` insufficient (<2 puntos) sin tendencia fabricada probado; UI G3 |
 | N09 | Inyección/IA inventa IDs/pide cambio de dosis/promete alerta: bloqueo | ai (guardrails) | G3 | Integ | PARTIAL: `assertShape`+`filterByAllowedIds`+`flagsMedicalDirective`+prompt base probados; integración E2E G3 |
 | N10 | API real: multimodal estructurado; 401/429/timeout; logs sin contenido | server, ai | G3 | Smoke | PLANNED |
 | N11 | Privacidad: escaneo código/bundle/APK/logs sin claves/PHI; permisos/backups | server, adapters/android, ci | G6 | Integ | PLANNED |
