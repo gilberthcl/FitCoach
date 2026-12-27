@@ -72,12 +72,25 @@ PWA/APK; production `main` is untouched.
 and the edited prompt example still parses as valid JSON with its full shape. Changes preserve the
 JSON contracts the UI parses, so rendering is unaffected.
 
-### Still deferred (Tier 3 — needs the storage/metrics re-plumbing, then real-UI verification)
-`kcal = elapsed*7` and the "kcal quemadas" metric chain; the linear weekly-rate projection
-(lines ~5532–5554); the `‖75`/`‖98`/`‖170` fabricated fallbacks; the full `kcal_net/deficit`
-nutrition schema. These are entangled with the player/stats/progress rendering and are removed when
-those views move onto `src/analytics` + `src/nutrition` (a change that must be verified in the real
-UI, not headlessly).
+## ✅ Removed in the cutover — pass 2 (2026-12-27, verified by navigation smoke + screenshots)
+
+Verified by driving the real app (Playwright: seeded onboarded profile → home/stats/profile,
+screenshot each) with **no NaN, no undefined, no JS/console errors**, and the removed strings
+absent from the served bundle.
+
+| Risk | What it was | Change |
+|---|---|---|
+| **R-SAFE-5** | `renderProgressPanel` linear projection to a goal **date** ("a este ritmo llegarás a tu meta en ~X días", `proj-date` countdown) + hardcoded "Cuando llegues a 75kg tu IMC será X (Peso normal)". | Removed. Shows observed progress + a **recent observed rate** explicitly labelled *"no es una fecha prometida"*; `proj-date`/`proj-days` → "—". |
+| **R-DATA-1** (profile + progress) | `‖98`/`‖75`/`‖170` fabricated weights and a `new Date(undefined)` **NaN** in `renderProfile`; false "(Peso normal)" goal-BMI label. | Both panels show BMI/weights/rate only from confirmed data, "—" otherwise; NaN guarded. |
+
+### Still deferred (Tier 3 — needs the player/stats re-plumbing or the AI context-builder, then real-UI verification)
+`kcal = elapsed*7` and the "kcal quemadas" metric chain (reached only by starting/finishing a
+workout — not coverable by the current headless smoke); the full `kcal_net/deficit` nutrition
+schema; and **~17 remaining `‖98`/`‖75` fabrications inside the AI prompt builders** (lines ~3125,
+3961, 4705+, 4776+, 4819–4820) that send invented context to the model. These are removed when the
+player/stats move onto `src/analytics`/`src/training` and prompts move onto the single context
+builder (doc 04) — changes that must be verified in the real UI / against the real API, not
+headlessly.
 
 Each item is tracked in `REQUIREMENTS_TRACEABILITY.md` under its G4/G3 test (T04, T10, T15, N07).
 Until merge these live only on `feature/fitcoach-2.0` and the unmerged PWA/APK; production `main` is
