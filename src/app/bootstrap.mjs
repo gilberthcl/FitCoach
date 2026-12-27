@@ -11,6 +11,21 @@ import { IndexedDbKV, WebStorageKV } from '../storage/kv.mjs';
 import { openStore, getOrCreateWebKey } from './storage-service.mjs';
 import { importKeyRaw } from '../storage/crypto.mjs';
 
+// Canonical feature modules (G2–G4). Exposed under fc2.lib so the UI can be moved
+// onto them incrementally. Importing them has no side effects.
+import * as aiClient from '../ai/client.mjs';
+import * as aiKeys from '../ai/keys.mjs';
+import * as guardrails from '../ai/guardrails.mjs';
+import * as consent from '../ai/consent.mjs';
+import * as prompts from '../ai/system-prompt.mjs';
+import * as ingestion from '../ingestion/extract.mjs';
+import * as glp1 from '../glp1/episode.mjs';
+import * as analytics from '../analytics/trend.mjs';
+import * as training from '../training/engine.mjs';
+import * as nutrition from '../nutrition/review.mjs';
+
+const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, nutrition };
+
 async function nativeKeyProvider(kv) {
   const plugin = globalThis.Capacitor?.Plugins?.SecureKey;
   if (!plugin?.getKey) throw new Error('SecureKey plugin unavailable');
@@ -19,7 +34,7 @@ async function nativeKeyProvider(kv) {
 }
 
 (async () => {
-  const api = { ready: false, repo: null, migrated: false, recovery: false, report: null, error: null, platform: 'web' };
+  const api = { ready: false, repo: null, migrated: false, recovery: false, report: null, error: null, platform: 'web', lib };
   globalThis.fc2 = api;
   try {
     const isNative = !!(globalThis.Capacitor?.isNativePlatform?.());
