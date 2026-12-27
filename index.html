@@ -2971,28 +2971,29 @@ function bmiCategory(bmi){
 function renderProfile(){
   if(!profile) return;
   document.getElementById('prof-name').textContent = profile.name||'';
-  var d = new Date(profile.joinDate);
-  document.getElementById('prof-since').textContent = 'Desde el '+d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear();
+  var d = profile.joinDate ? new Date(profile.joinDate) : null;
+  document.getElementById('prof-since').textContent = (d && !isNaN(d.getTime())) ? ('Desde el '+d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear()) : '';
   document.getElementById('prof-tier').textContent = profile.level==='beginner' ? ' Principiante' : ' Intermedio';
   document.getElementById('prof-start-weight').textContent = (profile.startWeight||'—')+' kg';
   document.getElementById('prof-current-weight').textContent = (profile.currentWeight||'—')+' kg';
   document.getElementById('prof-goal-weight').textContent = (profile.goalWeight||'—')+' kg';
 
-  // BMI
-  var h = profile.height || 170;
-  var currentBMI = calcBMI(profile.currentWeight||98, h);
-  var goalBMI = calcBMI(profile.goalWeight||75, h);
-  var cat = bmiCategory(currentBMI);
-  var kgToGoal = Math.max(0, (profile.currentWeight||98) - (profile.goalWeight||75));
+  // BMI — shown only from confirmed data; never fabricated from placeholder weights.
+  var h = profile.height || null;
+  var cw = profile.currentWeight, gw = profile.goalWeight;
+  var currentBMI = (cw && h) ? calcBMI(cw, h) : null;
+  var goalBMI = (gw && h) ? calcBMI(gw, h) : null;
+  var cat = currentBMI!=null ? bmiCategory(currentBMI) : {label:'—', color:'var(--text2)'};
+  var kgToGoal = (cw!=null && gw!=null) ? Math.max(0, cw - gw) : null;
 
   var bmiEl = document.getElementById('prof-bmi');
   var bmiCatEl = document.getElementById('prof-bmi-cat');
-  if(bmiEl){ bmiEl.textContent = currentBMI.toFixed(1); bmiEl.style.color = cat.color; }
+  if(bmiEl){ bmiEl.textContent = currentBMI!=null ? currentBMI.toFixed(1) : '—'; bmiEl.style.color = cat.color; }
   if(bmiCatEl){ bmiCatEl.textContent = cat.label; bmiCatEl.style.color = cat.color; }
   var bmiGoalEl = document.getElementById('prof-bmi-goal');
-  if(bmiGoalEl) bmiGoalEl.textContent = goalBMI.toFixed(1)+' (Peso normal)';
+  if(bmiGoalEl) bmiGoalEl.textContent = goalBMI!=null ? goalBMI.toFixed(1) : '—';
   var toGoalEl = document.getElementById('prof-to-goal');
-  if(toGoalEl) toGoalEl.textContent = kgToGoal.toFixed(1)+' kg más por perder';
+  if(toGoalEl) toGoalEl.textContent = kgToGoal!=null ? (kgToGoal.toFixed(1)+' kg hasta tu meta') : '—';
 
   document.getElementById('prof-apikey-input').value = profile.apiKey||'';
   renderProfileWorkoutDays();
@@ -5511,49 +5512,38 @@ function renderWorkoutsPanel(){
 
 // ─── PROGRESS PANEL ───
 function renderProgressPanel(){
-  var cw=profile.currentWeight||98;
-  var sw=profile.startWeight||98;
-  var gw=profile.goalWeight||75;
-  var lost=Math.max(0,sw-cw);
-  var remaining=Math.max(0,cw-gw);
-  var pct=Math.min(100,Math.round((lost/Math.max(1,sw-gw))*100));
-  var bmi=calcBMI(cw,profile.height||170);
-  var bmiCat=bmiCategory(bmi);
+  // Honest progress: observed values only; no fabricated placeholder weights and
+  // NO linear projection to a goal date (a goal is not a deadline or a rate).
+  var cw=profile.currentWeight, sw=profile.startWeight, gw=profile.goalWeight, h=profile.height;
+  var lost=(sw!=null&&cw!=null)?Math.max(0,sw-cw):null;
+  var remaining=(cw!=null&&gw!=null)?Math.max(0,cw-gw):null;
+  var pct=(lost!=null&&sw!=null&&gw!=null)?Math.min(100,Math.round((lost/Math.max(1,sw-gw))*100)):null;
+  var bmi=(cw&&h)?calcBMI(cw,h):null;
+  var bmiCat=bmi!=null?bmiCategory(bmi):{label:'—'};
 
-  setEl('prog-headline', lost.toFixed(1)+' kg perdidos ('+pct+'%)');
-  setEl('proj-start', sw+' kg');
-  setEl('proj-current', cw+' kg');
-  setEl('proj-goal', gw+' kg');
-  setEl('proj-bmi', bmi.toFixed(1)+' — '+bmiCat.label);
-  setEl('proj-remaining', remaining.toFixed(1)+' kg');
+  setEl('prog-headline', lost!=null?(lost.toFixed(1)+' kg desde el inicio'+(pct!=null?' ('+pct+'%)':'')):'Registra tu peso para ver tu progreso');
+  setEl('proj-start', sw!=null?sw+' kg':'—');
+  setEl('proj-current', cw!=null?cw+' kg':'—');
+  setEl('proj-goal', gw!=null?gw+' kg':'—');
+  setEl('proj-bmi', bmi!=null?(bmi.toFixed(1)+' — '+bmiCat.label):'—');
+  setEl('proj-remaining', remaining!=null?remaining.toFixed(1)+' kg':'—');
 
-  // Rate of loss from weight log
+  // Recent OBSERVED rate only — never a projected date/countdown.
   var wl=weightLog.slice().sort(function(a,b){return new Date(a.date)-new Date(b.date);});
-  var ratePerWeek=0, projDate='—', projDays='—';
+  var ratePerWeek=null;
   if(wl.length>=2){
     var first=wl[0], last=wl[wl.length-1];
     var days=Math.max(1,(new Date(last.date)-new Date(first.date))/86400000);
-    var totalLost=first.weight-last.weight;
-    var lossPerDay=totalLost/days;
-    ratePerWeek=Math.round(lossPerDay*7*10)/10;
-    if(lossPerDay>0&&remaining>0){
-      var daysLeft=Math.ceil(remaining/lossPerDay);
-      var projD=new Date(); projD.setDate(projD.getDate()+daysLeft);
-      var months=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
-      projDate=projD.getDate()+' '+months[projD.getMonth()]+' '+projD.getFullYear();
-      projDays=daysLeft+' días';
-    }
+    ratePerWeek=Math.round(((first.weight-last.weight)/days)*7*10)/10;
   }
-  setEl('proj-rate', ratePerWeek>0?ratePerWeek+' kg/semana':'Registra más pesos');
+  setEl('proj-rate', ratePerWeek!=null?(ratePerWeek+' kg/sem (observado)'):'Registra más pesos');
   var projValEl=document.getElementById('proj-date');
-  if(projValEl){ projValEl.textContent=projDate; projValEl.className='proj-val '+(ratePerWeek>0?'great':'warn'); }
-  setEl('proj-days', projDays);
+  if(projValEl){ projValEl.textContent='—'; projValEl.className='proj-val'; }
+  setEl('proj-days', '—');
 
   var subParts=[];
-  if(pct>0) subParts.push('Has completado el '+pct+'% de tu camino.');
-  if(ratePerWeek>0) subParts.push('A este ritmo llegarás a tu meta en ~'+projDays+'.');
-  if(bmi>=30) subParts.push('Cuando llegues a 75kg tu IMC será '+calcBMI(75,profile.height||170).toFixed(1)+' (Peso normal).');
-  setEl('prog-sub', subParts.join(' ')||'Registra tu peso mensualmente para ver proyecciones.');
+  if(ratePerWeek!=null) subParts.push('Tu ritmo reciente observado es '+ratePerWeek+' kg/semana. Es una observación, no una fecha prometida.');
+  setEl('prog-sub', subParts.join(' ')||'Registra tu peso periódicamente para ver tu progreso observado.');
 
   // Weight timeline
   var tlHtml='';
