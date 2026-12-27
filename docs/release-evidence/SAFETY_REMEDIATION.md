@@ -58,6 +58,27 @@ cutover (where the whole `kcal_net/deficit` schema is replaced and re-verified),
 isolation. It currently affects only the unmerged `feature/fitcoach-2.0` branch and the unmerged
 PWA/APK; production `main` is untouched.
 
-Each deferred item is tracked in `REQUIREMENTS_TRACEABILITY.md` under its G4/G3 test
-(T04, T10, T15, N07). Until the cutover, these live only on the `feature/fitcoach-2.0` branch and
-the unmerged PWA/APK; production `main` is unchanged.
+## ✅ Removed in the cutover — pass 1 (2026-12-27, verified by headless boot: no JS/page errors)
+
+| Risk | What it was | Change (contract-preserving) |
+|---|---|---|
+| **R-SAFE-3b** | Daily-flow prompt **example** (line ~4876) rewarded skipping dinner (green `"Sin cena"` badge), used compensation language (`"ayudó a compensar"`), aggressive named coaching (`"Gilberth, … a destruirlo hoy"`), and `deficit:true`. | Example prose/badges neutralized; **all JSON keys kept** (verified the example still parses, 3 workouts, badges now hydration/walk/sleep, `deficit:false`). Hardcoded `GILBERTH` header → `profile.name`. |
+| **R-SAFE-3c** | Hardcoded **scoring card** (`#bonus-list`/`#penalty-list`): bonuses for `Sin cenar +10`, `Sin pan +5`, `Sin comer fuera +8`; penalties for bread/eating-out/carbs. | Replaced with a **non-punitive** "Lo que ayuda" list (hydration, movement, sleep, sufficiency) and a note: *no penalties; missing data is unknown, not zero; food is not earned or burned*. Titles de-punitized. |
+| **R-SAFE-3d** | Achievement badges rewarding **kilograms lost** (`Primer kilo`, `5/10 kilos menos`, `A mitad del camino`) and **restriction** (`Sin pan`, `Sin comer fuera`). | Reframed to consistency/activity/habit milestones (days logged, sessions completed, cooking at home); **ids/structure kept** so nothing else shifts. The app no longer rewards rapid weight loss or food restriction. |
+| R-SAFE-1 (residual) | Prompt lines still pushing calorie burn: `"estimated kcal burned (realistic for Xkg)"`, `"Variant 2 … metabolic emphasis (higher kcal burn)"`. | Reworded: `estimatedKcal` is an optional rough estimate, never a goal or a reason to pick exercises; Variant 2 is "balanced across movement patterns". `estimatedKcal` schema field kept. |
+
+**Verification:** `build:web` + Playwright/Chromium headless boot of the served `dist/index.html` →
+`fc2.ready`, no page errors, no console errors (besides the expected native-bundle `sw.js` 404),
+and the edited prompt example still parses as valid JSON with its full shape. Changes preserve the
+JSON contracts the UI parses, so rendering is unaffected.
+
+### Still deferred (Tier 3 — needs the storage/metrics re-plumbing, then real-UI verification)
+`kcal = elapsed*7` and the "kcal quemadas" metric chain; the linear weekly-rate projection
+(lines ~5532–5554); the `‖75`/`‖98`/`‖170` fabricated fallbacks; the full `kcal_net/deficit`
+nutrition schema. These are entangled with the player/stats/progress rendering and are removed when
+those views move onto `src/analytics` + `src/nutrition` (a change that must be verified in the real
+UI, not headlessly).
+
+Each item is tracked in `REQUIREMENTS_TRACEABILITY.md` under its G4/G3 test (T04, T10, T15, N07).
+Until merge these live only on `feature/fitcoach-2.0` and the unmerged PWA/APK; production `main` is
+unchanged.

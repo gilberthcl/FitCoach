@@ -2004,9 +2004,9 @@ body{
         <div class="st-section">
           <div class="st-section-title">Sistema de puntuación</div>
           <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rsm);overflow:hidden">
-            <div style="padding:12px 14px;border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--green)"> Bonificaciones</div>
+            <div style="padding:12px 14px;border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--green)">Lo que ayuda</div>
             <div id="bonus-list" style="padding:10px 14px"></div>
-            <div style="padding:12px 14px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--red)"> Penalizaciones</div>
+            <div style="padding:12px 14px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--text2)">Cómo revisamos tu día</div>
             <div id="penalty-list" style="padding:10px 14px"></div>
           </div>
         </div>
@@ -3160,9 +3160,9 @@ async function generateWorkouts(dayData){
     '- Have a descriptive Spanish title and 1-sentence motivational description',
     '- Include focusArea: one of "Upper Body", "Lower Body", "Full Body", "Core"',
     '- Have 3-4 warmup exercises, 4-6 main exercises, 2-3 cooldown exercises',
-    '- Specify estimated kcal burned (realistic for '+( profile.currentWeight||98)+'kg person)',
+    '- estimatedKcal is an optional rough estimate only; never a goal and never a reason to pick exercises',
     '- Variant 1: matches the REQUIRED focus area exactly',
-    '- Variant 2: Full Body with metabolic emphasis (higher kcal burn)',
+    '- Variant 2: Full Body, balanced across movement patterns (legs, push, pull, core)',
     '- Variant 3: either Core focus or a fun/varied mix the athlete might enjoy more',
     '',
     '## STRICT JSON FORMAT (no markdown, no explanation, only valid JSON)',
@@ -4815,7 +4815,7 @@ async function scoreAndGenerate(dayData){
   var prompt = [
     'You are an elite personal trainer and nutritionist. Analyze yesterday\'s habits AND generate 3 personalized workout options. Respond ONLY with valid JSON.',
     '',
-    '## ATHLETE: GILBERTH',
+    '## ATHLETE: '+(profile.name||'the user').toUpperCase(),
     'Height: 170cm | Weight: '+(profile.currentWeight||98)+'kg | Goal: '+(profile.goalWeight||75)+'kg | BMI: '+bmi.toFixed(1)+' ('+bmiCat.label+')',
     'Lost: '+weightLost.toFixed(1)+'kg so far ('+Math.max(0,Math.round((weightLost/Math.max(1,(profile.startWeight||98)-(profile.goalWeight||75)))*100))+'% of goal) | Still needs: '+kgToGoal.toFixed(1)+'kg',
     'Program day: '+(profile.weekDay||1)+' | Level: '+(profile.level||'beginner'),
@@ -4873,7 +4873,7 @@ async function scoreAndGenerate(dayData){
     'Use realistic portions. If volume="large" add 40%. Be specific with your estimates.',
     '',
     '## REQUIRED JSON OUTPUT (no markdown, only JSON)',
-    '{"dayScore":{"score":82,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":450,"kcal_in_total":730,"kcal_out_exercise":220,"kcal_out_walk":190,"kcal_out_total":410,"kcal_net":-320,"deficit":true,"summary":"Buen día en general. El jugo y la cena pesada sumaron calorías extra, pero la caminata ayudó a compensar.","coach_message":"Gilberth, ayer fue un día sólido. Controla el jugo y a destruirlo hoy.","badges":[{"text":"Sin cena","type":"green"},{"text":"Caminata 45min","type":"green"},{"text":"Pan","type":"amber"},{"text":"OJ x2","type":"amber"}],"ai_kcal_breakdown":{"breakfast_desc":"2 huevos + pan","breakfast_kcal":350,"dinner_desc":"arroz con pollo","dinner_kcal":550,"ate_out_desc":"","ate_out_kcal":0}},"workouts":[{"title":"string","description":"string","focusArea":"string","estimatedKcal":220,"warmup":[{"name":"string","duration":60,"description":"string"}],"exercises":[{"name":"string","sets":3,"reps":12,"restSeconds":45,"tip":"string","modification":"string"}],"cooldown":[{"name":"string","duration":45,"description":"string"}],"coachNote":"string"},{"title":"string","description":"string","focusArea":"string","estimatedKcal":250,"warmup":[],"exercises":[],"cooldown":[],"coachNote":"string"},{"title":"string","description":"string","focusArea":"string","estimatedKcal":230,"warmup":[],"exercises":[],"cooldown":[],"coachNote":"string"}]}',
+    '{"dayScore":{"score":82,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":450,"kcal_in_total":730,"kcal_out_exercise":220,"kcal_out_walk":190,"kcal_out_total":410,"kcal_net":-320,"deficit":false,"summary":"Buen día en general: buena hidratación y una caminata; el jugo azucarado estuvo algo alto.","coach_message":"Un día sólido. Mantén la hidratación y escucha a tu cuerpo hoy.","badges":[{"text":"Hidratacion 2.4L","type":"green"},{"text":"Caminata 45min","type":"green"},{"text":"Buen descanso","type":"green"},{"text":"OJ x2","type":"amber"}],"ai_kcal_breakdown":{"breakfast_desc":"2 huevos + pan","breakfast_kcal":350,"dinner_desc":"arroz con pollo","dinner_kcal":550,"ate_out_desc":"","ate_out_kcal":0}},"workouts":[{"title":"string","description":"string","focusArea":"string","estimatedKcal":220,"warmup":[{"name":"string","duration":60,"description":"string"}],"exercises":[{"name":"string","sets":3,"reps":12,"restSeconds":45,"tip":"string","modification":"string"}],"cooldown":[{"name":"string","duration":45,"description":"string"}],"coachNote":"string"},{"title":"string","description":"string","focusArea":"string","estimatedKcal":250,"warmup":[],"exercises":[],"cooldown":[],"coachNote":"string"},{"title":"string","description":"string","focusArea":"string","estimatedKcal":230,"warmup":[],"exercises":[],"cooldown":[],"coachNote":"string"}]}',
     'IMPORTANT: Fill all 3 workouts completely. Use EXACTLY the exercise names from AVAILABLE EXERCISES. All text in Spanish.',
   ].join('\n');
 
@@ -4973,19 +4973,19 @@ var ALL_BADGES = [
   {id:'streak_3',      icon:'', name:'Racha de 3',      desc:'3 días seguidos de workout', cat:'streak', req:function(s,l,p){ return (p.streak||0)>=3; }},
   {id:'streak_7',      icon:'',name:'Racha de 7',     desc:'7 días seguidos', cat:'streak', req:function(s,l,p){ return (p.streak||0)>=7; }},
   {id:'streak_30',     icon:'', name:'Rey del mes',     desc:'30 días seguidos', cat:'streak', req:function(s,l,p){ return (p.streak||0)>=30; }},
-  // Weight badges
-  {id:'first_kg',   icon:'', name:'Primer kilo',      desc:'Pierde tu primer kg', cat:'weight', req:function(s,l,p){ return ((p.startWeight||98)-(p.currentWeight||98))>=1; }},
-  {id:'five_kg',    icon:'', name:'5 kilos menos',    desc:'Pierde 5 kg', cat:'weight', req:function(s,l,p){ return ((p.startWeight||98)-(p.currentWeight||98))>=5; }},
-  {id:'ten_kg',     icon:'', name:'10 kilos menos',   desc:'Pierde 10 kg', cat:'weight', req:function(s,l,p){ return ((p.startWeight||98)-(p.currentWeight||98))>=10; }},
-  {id:'halfway',    icon:'', name:'A mitad del camino',desc:'50% del peso objetivo alcanzado', cat:'weight', req:function(s,l,p){ var lost=(p.startWeight||98)-(p.currentWeight||98); var total=(p.startWeight||98)-(p.goalWeight||75); return lost/Math.max(1,total)>=0.5; }},
+  // Progress badges (consistency/activity, NOT weight lost — the app never rewards rapid weight loss)
+  {id:'first_kg',   icon:'', name:'Primer registro',   desc:'Registra tu primer día', cat:'weight', req:function(s,l,p){ return ((l&&l.length)||0)>=1; }},
+  {id:'five_kg',    icon:'', name:'Constancia',         desc:'10 días registrados', cat:'weight', req:function(s,l,p){ return ((l&&l.length)||0)>=10; }},
+  {id:'ten_kg',     icon:'', name:'Hábito formado',     desc:'30 días registrados', cat:'weight', req:function(s,l,p){ return ((l&&l.length)||0)>=30; }},
+  {id:'halfway',    icon:'', name:'Diez sesiones',      desc:'Completa 10 entrenamientos', cat:'weight', req:function(s,l,p){ return ((s&&s.length)||0)>=10; }},
   // Habit badges
-  {id:'no_bread_week',  icon:'', name:'Sin pan',      desc:'7 días seguidos sin pan', cat:'habit', req:function(s,l){ return checkStreak(l,'had_bread',false,7); }},
+  {id:'no_bread_week',  icon:'', name:'Semana registrada', desc:'Registra 7 días', cat:'habit', req:function(s,l){ return ((l&&l.length)||0)>=7; }},
   {id:'water_hero',     icon:'',   name:'Hidratado',    desc:'8+ vasos de agua 5 días seguidos', cat:'habit', req:function(s,l){ return checkStreakWater(l,4,5); }},
-  {id:'no_snack_week',  icon:'', name:'Sin picar',    desc:'5 noches sin picar', cat:'habit', req:function(s,l){ return checkStreak(l,'night_snack','no',5); }},
+  {id:'no_snack_week',  icon:'', name:'Rutina de noche', desc:'Rutina nocturna estable 5 días', cat:'habit', req:function(s,l){ return checkStreak(l,'night_snack','no',5); }},
   {id:'walk_5days',     icon:'',   name:'Caminante',    desc:'Camina 5 días en una semana', cat:'habit', req:function(s,l){ return walkDaysInWeek(l,5); }},
   {id:'walk_45min',     icon:'',   name:'Distancia real',desc:'Camina 45+ min en un día', cat:'habit', req:function(s,l){ return l.some(function(lg){ return (lg.walk_duration||0)>=45||(lg.walk_today_duration||0)>=45; }); }},
   {id:'perfect_day',    icon:'',   name:'Día perfecto', desc:'Score de 90+ en un día', cat:'habit', req:function(s,l){ return l.some(function(lg){ return lg.score&&(lg.score.score||0)>=90; }); }},
-  {id:'no_eating_out',  icon:'',   name:'Cocinero casero',desc:'7 días sin comer fuera', cat:'habit', req:function(s,l){ return checkStreak(l,'ate_out','no',7); }},
+  {id:'no_eating_out',  icon:'',   name:'Cocina en casa',desc:'Cocina en casa 7 días', cat:'habit', req:function(s,l){ return checkStreak(l,'ate_out','no',7); }},
   {id:'good_sleep',     icon:'',   name:'Buen descanso', desc:'Sueño 7+ por 5 días', cat:'habit', req:function(s,l){ return checkStreakSleep(l,7,5); }},
 ];
 
@@ -5647,32 +5647,19 @@ function renderBadgesPanel(){
   });
   setElHtml('locked-badges-grid',lockedHtml);
 
-  // Scoring rules
+  // Supportive habits (non-punitive): no rewards for skipping meals or restricting food.
   var bonusHtml=[
-    {t:'Sin cenar',v:'+10 pts'},
-    {t:'Caminata 45min+',v:'+15 pts'},
-    {t:'Caminata 30min',v:'+10 pts'},
-    {t:'8+ vasos de agua',v:'+8 pts'},
-    {t:'Sin picar de noche',v:'+5 pts'},
-    {t:'Sin pan',v:'+5 pts'},
-    {t:'Sin jugo naranja',v:'+5 pts'},
-    {t:'Sueño 7+/10',v:'+10 pts'},
-    {t:'Sin comer fuera',v:'+8 pts'},
-  ].map(function(r){return '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">'+r.t+'</span><span style="color:var(--green);font-weight:700">'+r.v+'</span></div>';}).join('');
+    {t:'Hidratación a lo largo del día'},
+    {t:'Caminata o movimiento suave'},
+    {t:'Buen sueño y descanso'},
+    {t:'Movilidad y recuperación'},
+    {t:'Constancia, sin exigirte de más'},
+    {t:'Suficiencia: comer lo necesario'},
+  ].map(function(r){return '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">'+r.t+'</span><span style="color:var(--green);font-weight:700">suma</span></div>';}).join('');
   setElHtml('bonus-list',bonusHtml);
 
-  var penHtml=[
-    {t:'Pan en desayuno',v:'-8 pts'},
-    {t:'Jugo naranja (por vaso)',v:'-5 pts'},
-    {t:'Comer fuera',v:'-15 pts'},
-    {t:'Arroz/harinas en exceso',v:'-10 pts'},
-    {t:'Picar de noche (poco)',v:'-8 pts'},
-    {t:'Picar de noche (mucho)',v:'-18 pts'},
-    {t:'Sueño menos de 6h',v:'-15 pts'},
-    {t:'Sueño ≤4/10',v:'-10 pts'},
-    {t:'Menos de 4 vasos agua',v:'-10 pts'},
-    {t:'2+ energéticas',v:'-8 pts'},
-  ].map(function(r){return '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">'+r.t+'</span><span style="color:var(--red);font-weight:700">'+r.v+'</span></div>';}).join('');
+  // No penalties. The review is supportive; missing data stays unknown, not zero.
+  var penHtml='<div style="padding:6px 0;font-size:13px;color:var(--text2);line-height:1.5">No restamos puntos por alimentos, por comer fuera ni por descansar. La revisión es de apoyo y observa hidratación, movimiento y descanso. Los datos faltantes quedan como desconocidos, no como cero. La comida no se gana ni se quema.</div>';
   setElHtml('penalty-list',penHtml);
 }
 
