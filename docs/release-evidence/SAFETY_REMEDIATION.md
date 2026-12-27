@@ -83,14 +83,24 @@ absent from the served bundle.
 | **R-SAFE-5** | `renderProgressPanel` linear projection to a goal **date** ("a este ritmo llegarás a tu meta en ~X días", `proj-date` countdown) + hardcoded "Cuando llegues a 75kg tu IMC será X (Peso normal)". | Removed. Shows observed progress + a **recent observed rate** explicitly labelled *"no es una fecha prometida"*; `proj-date`/`proj-days` → "—". |
 | **R-DATA-1** (profile + progress) | `‖98`/`‖75`/`‖170` fabricated weights and a `new Date(undefined)` **NaN** in `renderProfile`; false "(Peso normal)" goal-BMI label. | Both panels show BMI/weights/rate only from confirmed data, "—" otherwise; NaN guarded. |
 
-### Still deferred (Tier 3 — needs the player/stats re-plumbing or the AI context-builder, then real-UI verification)
-`kcal = elapsed*7` and the "kcal quemadas" metric chain (reached only by starting/finishing a
-workout — not coverable by the current headless smoke); the full `kcal_net/deficit` nutrition
-schema; and **~17 remaining `‖98`/`‖75` fabrications inside the AI prompt builders** (lines ~3125,
-3961, 4705+, 4776+, 4819–4820) that send invented context to the model. These are removed when the
-player/stats move onto `src/analytics`/`src/training` and prompts move onto the single context
-builder (doc 04) — changes that must be verified in the real UI / against the real API, not
-headlessly.
+## ✅ Removed in the cutover — pass 3 (2026-12-27): Tier 3 cleared
+
+| Risk | What it was | Change |
+|---|---|---|
+| **R-SAFE-4** | `kcal = elapsed*7` (and `(exercises*3+5)*6.5`) fabricated energy at 4 sites (endWorkout, quick-complete, option preview, feedback). | All 4 now use the AI `estimatedKcal` **only when present**, else 0 — no energy invented from time. Display sites already use `s.kcal||0` (no NaN). **0 occurrences of `elapsed*7` remain.** |
+| **R-DATA-1** | `‖98`/`‖75`/`‖170` fabricated weights/height across the AI prompt builders (`generateWorkouts`, `scoreAndGenerate`, `scoreDay`, weight-log feedback). | Replaced with honest `_num()`/`_pv()` helpers → real value or "desconocido"; `.toFixed` calls guarded. **0 occurrences remain.** Weight-log toast no longer celebrates loss or cites a goal countdown. |
+| **R-SEC-2** | BMI-threshold → intensity/HIIT prescription in two builders' `stage` ("BMI ≥25 → HIIT", "≥35 → low impact"). | Replaced with: BMI is informational context, "no un veredicto"; intensity follows tolerance/recovery, not the BMI bracket. Trainer role reworded away from "fat loss for overweight adults". |
+
+**Verification:** grep confirms `elapsed*7`, `‖98`, `‖75`, `‖170` = **0** in `index.html`; `ui_smoke.cjs`
+(home/stats/profile) and `secure_key_check.cjs` both PASS with no NaN/JS errors; 75/75 unit tests.
+
+### Still deferred (needs the real API or deeper UI, not headlessly verifiable)
+The `kcal_net/deficit` **schema** in the daily-flow AI response (keys retained for contract safety;
+the paradigm is replaced when the nutrition view moves onto `src/nutrition` and the renderer is
+updated — verified against the real API). The incentive content in that flow (reward-for-skipping,
+compensation) was already removed in pass 1. The AI call sites still issue the legacy `fetch`
+directly rather than through `src/ai/client.mjs`'s typed error states — routed during the AI-flow
+cutover, which needs the real key to verify.
 
 Each item is tracked in `REQUIREMENTS_TRACEABILITY.md` under its G4/G3 test (T04, T10, T15, N07).
 Until merge these live only on `feature/fitcoach-2.0` and the unmerged PWA/APK; production `main` is

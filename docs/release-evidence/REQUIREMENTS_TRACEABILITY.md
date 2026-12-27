@@ -48,12 +48,12 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | T07 | Catálogo: cada ID con demo exacta o fallback textual; sin asset sin permiso | training (catálogo), assets | G4 | Integ | PARTIAL: catálogo por ID estable probado; demos/GIF con licencia pendientes |
 | T08 | Unilateral/tiempo/reps/cardio/parcial; reloj no completa serie | training (player) | G4 | Integ | PLANNED |
 | T09 | Player: pausa/ampliar descanso/omitir/finalizar/reanudar tras cerrar; sin doble conteo | training (player), storage | G4 | E2E | PLANNED |
-| T10 | Duración activa/total; sin `elapsed*7`; estadísticas de registros reales | training, analytics | G4 | Unit | PARTIAL: motor sin función de calorías (probado); duración activa/total en player G4 |
+| T10 | Duración activa/total; sin `elapsed*7`; estadísticas de registros reales | training, analytics | G4 | Unit | PARTIAL: `elapsed*7` eliminado en los 4 sitios (0 ocurrencias, verificado); duración activa/total del player en G4 |
 | T11 | Zonas horarias/semana configurable; cardio no se duplica | domain, training | G4 | Unit | PLANNED |
 | T12 | Cambio de plan/síntomas invalida caché; offline no genera rutina obsoleta | training, ai | G4 | Integ | PLANNED |
 | T13 | Respuesta IA malformada/IDs inválidos/XSS: no renderiza/ejecuta | ai, ui | G4 | Integ | PARTIAL: `sanitizeAiPlan` descarta IDs inválidos + sanitización guardrails probada; render UI G4 |
 | T14 | HOME/calendario/detalle/player/cardio/feedback/stats/config en 360/390/430 + desktop | ui | G5 | Manual | PLANNED |
-| T15 | Regresión no GLP-1; reglas inseguras eliminadas globalmente; datos viejos intactos | training, regression | G4 | Integ | PARTIAL: exclusión estructural en el motor nuevo + ediciones de prompt previas; regresión E2E G5 |
+| T15 | Regresión no GLP-1; reglas inseguras eliminadas globalmente; datos viejos intactos | training, regression | G4 | Integ | PARTIAL: comportamientos inseguros eliminados del monolito (recompensas por saltar comidas, compensación, proyección lineal, kcal=elapsed*7, placeholders, IMC-como-prescripción) — verificado headless; regresión E2E en dispositivo G5 |
 | T16 | Revisión semanal: fuerza/cardio/recuperación/composición con fuentes, sin causalidad | analytics, ai | G4 | Integ | PLANNED |
 
 ## N — Especificación nueva (07 §Criterios). Acumulativos.

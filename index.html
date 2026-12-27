@@ -2086,6 +2086,9 @@ function hasAiConsent(){ try{ return !!(window.fc2&&fc2.repo&&fc2.lib&&fc2.lib.c
 function grantAiConsent(){ try{ if(window.fc2&&fc2.repo&&fc2.lib) fc2.lib.consent.setConsent(fc2.repo,'ai_analysis',true); }catch(e){} }
 window.addEventListener('fc2-ready',function(){ hydrateApiKeyFromSecureStore(); var el=document.getElementById('prof-apikey-input'); if(el&&profile&&profile.apiKey) el.value=profile.apiKey; });
 function load(k,def){ try{var v=localStorage.getItem('fc_'+k);return v!==null?JSON.parse(v):def;}catch(e){return def;} }
+// Honest helpers: never fabricate missing personal data in prompts/UI.
+function _num(x){ return (typeof x==='number' && isFinite(x)) ? x : null; }
+function _pv(x,u){ return (x==null) ? 'desconocido' : (x+(u||'')); }
 
 // ═══════════════════════════════════════════════════════════════
 // EXERCISE IMAGE MAP (GitHub free DB)
@@ -2791,7 +2794,7 @@ function markWorkoutComplete(){
   if(!wo){ showToast('No hay workout seleccionado'); return; }
   var elapsed = 30;
   var exCount = ((wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length);
-  var kcal    = wo.estimatedKcal || Math.round(elapsed * 7);
+  var kcal    = (typeof wo.estimatedKcal==='number') ? wo.estimatedKcal : 0;  // no invented energy from time
   var session = {
     date: new Date().toISOString(),
     workoutTitle: wo.title || 'Workout',
@@ -2829,7 +2832,7 @@ function confirmCompleteWorkout(){
   var session  = {
     date: new Date().toISOString(),
     workoutTitle: wo.title||'Workout', focusArea: wo.focusArea||'Full Body',
-    duration: elapsed, exercises: exCount, kcal: Math.round(elapsed*7),
+    duration: elapsed, exercises: exCount, kcal: (wo&&typeof wo.estimatedKcal==='number')?wo.estimatedKcal:0,
     resistance:5, enjoyment:5, feedback:'completed',
   };
   sessions.unshift(session);
@@ -3097,11 +3100,12 @@ async function generateWorkouts(dayData){
   var lastResist    = profile.lastResistance || 5;
   var lastEnjoy     = profile.lastEnjoyment || 5;
   var daysSinceStart = Math.floor((Date.now() - new Date(profile.joinDate).getTime()) / 86400000);
-  var weightLost    = Math.max(0, (profile.startWeight||98) - (profile.currentWeight||98));
-  var bmi           = calcBMI(profile.currentWeight||98, profile.height||170);
-  var bmiCat        = bmiCategory(bmi);
-  var kgToGoal      = Math.max(0, (profile.currentWeight||98) - (profile.goalWeight||75));
-  var pct           = Math.round((weightLost / Math.max(1,(profile.startWeight||98)-(profile.goalWeight||75))) * 100);
+  var cwv=_num(profile.currentWeight), swv=_num(profile.startWeight), gwv=_num(profile.goalWeight), hv=_num(profile.height);
+  var weightLost    = (swv!=null&&cwv!=null) ? Math.max(0, swv-cwv) : null;
+  var bmi           = (cwv!=null&&hv!=null) ? calcBMI(cwv, hv) : null;
+  var bmiCat        = bmi!=null ? bmiCategory(bmi) : {label:'desconocido'};
+  var kgToGoal      = (cwv!=null&&gwv!=null) ? Math.max(0, cwv-gwv) : null;
+  var pct           = (weightLost!=null&&swv!=null&&gwv!=null) ? Math.round((weightLost/Math.max(1,swv-gwv))*100) : null;
 
   // Last 7 sessions muscle groups
   var recentMuscles = sessions.slice(-7).map(function(s){
@@ -3123,11 +3127,10 @@ async function generateWorkouts(dayData){
     return s.title + ' (' + (s.focusArea||'Full Body') + ', dificultad:' + (s.resistance||5) + '/10, gusto:' + (s.enjoyment||5) + '/10)';
   }).join(' | ');
 
-  // Physical condition stage
-  var stage = bmi >= 35 ? 'Obesidad moderada-severa (BMI '+bmi.toFixed(1)+'): priorizar ejercicios de bajo impacto articular, sin saltos de alta intensidad, posición modificada en ejercicios de piso, series cortas con descanso generoso'
-    : bmi >= 30 ? 'Sobrepeso significativo (BMI '+bmi.toFixed(1)+'): puede tolerar más intensidad moderada, introducir saltos suaves, reducir descansos gradualmente'
-    : bmi >= 25 ? 'Sobrepeso leve (BMI '+bmi.toFixed(1)+'): intensidad moderada-alta, variedad de ejercicios, HIIT en intervalos'
-    : 'Peso saludable (BMI '+bmi.toFixed(1)+'): máxima variedad, alta intensidad, programación avanzada';
+  // Physical condition context (informational; intensity follows tolerance/recovery, NOT a BMI bracket).
+  var stage = (bmi!=null)
+    ? 'IMC '+bmi.toFixed(1)+' (contexto informativo, no un veredicto). Prioriza técnica, bajo impacto y progresión por tolerancia y recuperación; no ajustes la intensidad por el IMC.'
+    : 'IMC desconocido. Prioriza técnica, bajo impacto y progresión por tolerancia y recuperación.';
 
   // Adaptation rule from combined resistance+enjoyment
   var adaptRule = '';
@@ -3143,12 +3146,12 @@ async function generateWorkouts(dayData){
     : 'Warmup: Marcha en el Lugar, Círculos con los Brazos, Giros de Torso, Rodillas Altas, Jumping Jacks suaves, Inchworm. Main: Flexiones Estándar, Flexiones Agarre Ancho, Flexiones Diamante, Sentadillas con Salto, Zancadas Reversas, Zancadas Frontales, Mountain Climbers, Plancha Lateral, Dips en Silla, Step-Ups, Split Squat, Puente Glúteo Una Pierna, Bicicleta Abdominal, Tijeras, Patadas Flutter, Twist Ruso, Jumping Jacks, Burpees, Sentadilla Sumo, Crunches Oblicuos, Reversa Crunch, Dead Bug, Superman, Patadas de Burro. Cooldown: Postura del Niño, Estiramiento de Isquiotibiales, Estiramiento de Pecho, Estiramiento de Pantorrilla, Twist Espinal.';
 
   var prompt = [
-    'You are an elite personal trainer and exercise physiologist specializing in fat loss for overweight adults. You create precise, science-based workout programs.',
+    'You are a personal trainer creating safe, adaptable workout programs. Prioritize technique, tolerance and recovery over weight loss. Never prescribe exercise to compensate for food or to hit a calorie burn.',
     '',
     '## ATHLETE: '+((profile.name||'Atleta').toUpperCase()),
-    'Gender: '+(profile.gender||'-')+' | Age: '+(profile.age||'-')+' | Height: '+(profile.height||170)+'cm',
-    'Current Weight: '+(profile.currentWeight||98)+'kg | Start Weight: '+(profile.startWeight||98)+'kg | Goal: '+(profile.goalWeight||75)+'kg',
-    'BMI: '+bmi.toFixed(1)+' ('+bmiCat.label+') | Weight lost: '+weightLost.toFixed(1)+'kg ('+pct+'% of goal) | Still needs to lose: '+kgToGoal.toFixed(1)+'kg',
+    'Gender: '+(profile.gender||'-')+' | Age: '+(profile.age||'-')+' | Height: '+_pv(hv,'cm'),
+    'Current Weight: '+_pv(cwv,'kg')+' | Start Weight: '+_pv(swv,'kg')+' | Goal: '+_pv(gwv,'kg'),
+    'BMI: '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')'+(weightLost!=null?' | Cambio desde el inicio: '+weightLost.toFixed(1)+'kg':''),
     'Primary goal: '+(profile.goal||'lose_weight')+' | Target session length: '+(profile.minutesPerSession||30)+' min',
     'Injuries/limitations: '+((profile.injuries&&profile.injuries.length&&profile.injuries.join(',')!=='none')?profile.injuries.join(', '):'None')+' — avoid movements that stress these areas',
     'Program day: '+(profile.weekDay||1)+' | Days since start: '+daysSinceStart+' | Fitness level: '+(profile.level||'beginner'),
@@ -3308,7 +3311,7 @@ function renderPicker(){
     }
 
     var totalEx = (wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length;
-    var kcal = wo.estimatedKcal || Math.round(((wo.exercises||[]).length*3+5)*6.5);
+    var kcal = (typeof wo.estimatedKcal==='number') ? wo.estimatedKcal : 0;  // no invented energy
 
     html += '<div class="wopt-card" id="wopt-'+idx+'" onclick="selectWorkout('+idx+')">'
       +'<div class="wopt-header">'
@@ -3839,7 +3842,7 @@ function endWorkout(){
 
   var elapsed = Math.round((Date.now() - workoutStartTime) / 60000);
   var exCount = (currentWorkout&&currentWorkout.exercises) ? currentWorkout.exercises.length : 0;
-  var kcal = Math.round(elapsed * 7);
+  var kcal = (currentWorkout&&typeof currentWorkout.estimatedKcal==='number') ? currentWorkout.estimatedKcal : 0;  // no invented energy from time
 
   document.getElementById('fb-time').textContent = elapsed;
   document.getElementById('fb-ex').textContent = exCount;
@@ -3979,19 +3982,19 @@ function saveMonthlyWeight(){
   var delta = prev - w;
   var totalLost = Math.max(0,(profile.startWeight||w) - w);
 
-  // BMI feedback
-  var h = profile.height || 170;
-  var newBMI = calcBMI(w, h);
-  var cat = bmiCategory(newBMI);
-  var kgToGoal = Math.max(0, w - (profile.goalWeight||75));
+  // BMI feedback (informational; only from confirmed data, no fabricated height/goal)
+  var hv = _num(profile.height);
+  var newBMI = (hv!=null) ? calcBMI(w, hv) : null;
+  var cat = newBMI!=null ? bmiCategory(newBMI) : {label:'desconocido'};
+  var bmiTxt = newBMI!=null ? (' IMC: '+newBMI.toFixed(1)+' ('+cat.label+').') : '';
 
   var msg = '';
   if(delta > 0){
-    msg = ' ¡Perdiste '+delta.toFixed(1)+' kg! Total: '+totalLost.toFixed(1)+' kg. IMC: '+newBMI.toFixed(1)+' ('+cat.label+')';
+    msg = 'Registraste '+delta.toFixed(1)+' kg menos.'+bmiTxt;
   } else if(delta < 0){
-    msg = ' Subiste '+Math.abs(delta).toFixed(1)+' kg. El cuerpo fluctúa — sigue constante';
+    msg = 'Registraste '+Math.abs(delta).toFixed(1)+' kg más. El cuerpo fluctúa; la constancia importa más que un día.'+bmiTxt;
   } else {
-    msg = ' Peso estable. IMC: '+newBMI.toFixed(1)+'. Quedan '+kgToGoal.toFixed(1)+' kg para tu meta.';
+    msg = 'Peso estable.'+bmiTxt;
   }
   showToast(msg);
 
@@ -4729,11 +4732,12 @@ function renderDayScoreInSummary(score){
 }
 
 async function scoreDay(dayData){
-  var bmi = calcBMI(profile.currentWeight||98, profile.height||170);
-  var bmiCat = bmiCategory(bmi);
+  var cwv=_num(profile.currentWeight), hv=_num(profile.height);
+  var bmi = (cwv!=null&&hv!=null)?calcBMI(cwv,hv):null;
+  var bmiCat = bmi!=null?bmiCategory(bmi):{label:'desconocido'};
   var prompt = [
-    'You are a nutrition coach. Score yesterday and return ONLY JSON.',
-    'ATHLETE: '+profile.name+', '+( profile.currentWeight||98)+'kg, BMI '+bmi.toFixed(1)+' ('+bmiCat.label+')',
+    'You are a supportive nutrition reviewer. Review yesterday supportively and return ONLY JSON. Do not reward skipping meals or penalize specific foods; missing data is unknown, not zero.',
+    'ATHLETE: '+(profile.name||'the user')+', '+_pv(cwv,'kg')+', BMI '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
     'CHEAT DAY YESTERDAY: '+(dayData.cheat_day==='yes'?'YES ('+( dayData.cheat_intensity||'unknown')+') — '+( dayData.cheat_desc||'no description')+'  NOTE: do not penalize if mild/moderate, only flag if wild':'No cheat day'),
     'Sleep: '+(dayData.sleep_score||5)+'/10'+(dayData.sleep_under6?' (UNDER 6H)':''),
     'Breakfast: '+(dayData.breakfast||'unknown')+(dayData.breakfast_desc?' - '+dayData.breakfast_desc:'')+(dayData.had_bread?' [BREAD]':''),
@@ -4800,10 +4804,11 @@ async function scoreAndGenerate(dayData){
   var lastResist   = profile.lastResistance||5;
   var lastEnjoy    = profile.lastEnjoyment||5;
   var daysSince    = Math.floor((Date.now()-new Date(profile.joinDate).getTime())/86400000);
-  var weightLost   = Math.max(0,(profile.startWeight||98)-(profile.currentWeight||98));
-  var bmi          = calcBMI(profile.currentWeight||98, profile.height||170);
-  var bmiCat       = bmiCategory(bmi);
-  var kgToGoal     = Math.max(0,(profile.currentWeight||98)-(profile.goalWeight||75));
+  var cwv=_num(profile.currentWeight), swv=_num(profile.startWeight), gwv=_num(profile.goalWeight), hv=_num(profile.height);
+  var weightLost   = (swv!=null&&cwv!=null)?Math.max(0,swv-cwv):null;
+  var bmi          = (cwv!=null&&hv!=null)?calcBMI(cwv,hv):null;
+  var bmiCat       = bmi!=null?bmiCategory(bmi):{label:'desconocido'};
+  var kgToGoal     = (cwv!=null&&gwv!=null)?Math.max(0,cwv-gwv):null;
   var recentMuscles= sessions.slice(-7).map(function(s){return s.focusArea||'Full Body';});
   var lastFocus    = recentMuscles.length?recentMuscles[recentMuscles.length-1]:'Full Body';
   var rotation     = {'Upper Body':'Lower Body or Full Body','Lower Body':'Upper Body or Core','Core':'Upper Body or Lower Body','Full Body':'Upper Body or Lower Body'};
@@ -4833,18 +4838,17 @@ async function scoreAndGenerate(dayData){
   var feelingAdj = dayData.feeling==='low' ? 'AJUSTAR INTENSIDAD: el atleta se siente cansado hoy. Reducir 15% la carga y priorizar técnica.' :
     dayData.feeling==='great' ? 'APROVECHAR ENERGÍA: el atleta se siente excelente. Puede tolerar intensidad máxima hoy.' : '';
 
-  // Physical condition stage  
-  var stage = bmi>=35 ? 'Obesidad II-III (BMI '+bmi.toFixed(1)+'): solo ejercicios de bajo impacto articular, sin saltos, series cortas, descanso generoso, modificaciones siempre disponibles.'
-    : bmi>=30 ? 'Obesidad I (BMI '+bmi.toFixed(1)+'): intensidad moderada, introducir saltos suaves, reducir descansos gradualmente.'
-    : bmi>=25 ? 'Sobrepeso (BMI '+bmi.toFixed(1)+'): intensidad moderada-alta, buena variedad.'
-    : 'Peso saludable: máxima variedad e intensidad.';
+  // Physical condition context (informational; intensity follows tolerance/recovery, NOT a BMI bracket).
+  var stage = (bmi!=null)
+    ? 'IMC '+bmi.toFixed(1)+' (contexto informativo, no un veredicto). Prioriza técnica, bajo impacto y progresión por tolerancia y recuperación; no ajustes la intensidad por el IMC.'
+    : 'IMC desconocido. Prioriza técnica, bajo impacto y progresión por tolerancia y recuperación.';
 
   var prompt = [
-    'You are an elite personal trainer and nutritionist. Analyze yesterday\'s habits AND generate 3 personalized workout options. Respond ONLY with valid JSON.',
+    'You are a supportive trainer and nutrition reviewer. Review yesterday supportively AND generate 3 workout options. Prioritize technique, tolerance and recovery; never prescribe exercise to compensate for food. Respond ONLY with valid JSON.',
     '',
     '## ATHLETE: '+(profile.name||'the user').toUpperCase(),
-    'Height: 170cm | Weight: '+(profile.currentWeight||98)+'kg | Goal: '+(profile.goalWeight||75)+'kg | BMI: '+bmi.toFixed(1)+' ('+bmiCat.label+')',
-    'Lost: '+weightLost.toFixed(1)+'kg so far ('+Math.max(0,Math.round((weightLost/Math.max(1,(profile.startWeight||98)-(profile.goalWeight||75)))*100))+'% of goal) | Still needs: '+kgToGoal.toFixed(1)+'kg',
+    'Height: '+_pv(hv,'cm')+' | Weight: '+_pv(cwv,'kg')+' | Goal: '+_pv(gwv,'kg')+' | BMI: '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
+    (weightLost!=null?'Cambio desde el inicio: '+weightLost.toFixed(1)+'kg (observado, sin fecha de meta).':'Progreso: aún sin suficientes datos de peso.'),
     'Program day: '+(profile.weekDay||1)+' | Level: '+(profile.level||'beginner'),
     '',
     '## PHYSICAL CONDITION',
