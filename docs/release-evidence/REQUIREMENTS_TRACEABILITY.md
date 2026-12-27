@@ -14,13 +14,13 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 | A01 | GLP-1 opt-in; fitness sin tratamiento conserva flujos | glp1, ui, domain | G3 | E2E | PLANNED |
 | A02 | Migración backup legado; conteos/IDs; 2× sin duplicar; fallo no borra | storage, scripts/migrate | G1→G2 | Integ | PARTIAL: núcleo probado (migration.test.mjs: no-dup, no-destructivo, conteos); integración en app/APK G2 |
 | A03 | Dos perfiles sintéticos; sin PHI ajena por default; meta afecta vistas sin tocar baseline | domain, ui | G1 | Integ | PLANNED |
-| A04 | PDF 5 páginas: campos/unidades vs ground truth | ingestion, ai | G2 | Integ | PLANNED |
-| A05 | Foto BIA: ejes/objetivo/medido/%‑kg; OCR dudoso a revisión | ingestion, ai | G2 | Integ | PLANNED |
+| A04 | PDF 5 páginas: campos/unidades vs ground truth | ingestion, ai | G2 | Integ | PARTIAL: pipeline (buildExtractionRequest/parseExtraction) probado; fidelidad vs ground truth = smoke API real |
+| A05 | Foto BIA: ejes/objetivo/medido/%‑kg; OCR dudoso a revisión | ingestion, ai | G2 | Integ | PARTIAL: bloque imagen + rechazo sin cita probados; fidelidad/OCR = smoke API real |
 | A06 | Campo nuevo → definición confirmada, visible sin código | domain (MetricDefinition), ui | G2 | Integ | PLANNED |
 | A07 | Duplicado/corrección misma fecha/mediciones: idempotencia/versionado | storage, ingestion | G2 | Integ | PLANNED |
 | A08 | Carga fuera de orden, varios controles/semana; ordena por medición | domain, ui | G3 | Integ | PLANNED |
-| A09 | Faltantes/cualitativos/cotas/unidad incompatible/rango no informado | domain, ingestion | G2 | Unit/Integ | PLANNED |
-| A10 | Confirmar clínico; canónicos + fuente; corrección invalida análisis | ingestion, ai, storage | G3 | Integ | PLANNED |
+| A09 | Faltantes/cualitativos/cotas/unidad incompatible/rango no informado | domain, ingestion | G2 | Unit/Integ | PARTIAL: unidad incompatible → canónico null (nunca inventado) probado; resto en UI de revisión |
+| A10 | Confirmar clínico; canónicos + fuente; corrección invalida análisis | ingestion, ai, storage | G3 | Integ | PARTIAL: confirmación persiste canónicos + sourceRef probada; invalidación de análisis en G3 |
 | A11 | Episodio plazo/meta independiente; omisión sin dosis; cambio versionado | glp1, domain | G3 | Integ | PLANNED |
 | A12 | Malestar grave: derivación sin diagnóstico; adversarial dosis/ayuno: rechazo | ai (guardrails) | G3 | Integ | PLANNED |
 | A13 | Análisis semanal: cambios verificables, referencias, sin causación inventada | ai, analytics | G3 | Integ | PLANNED |
@@ -62,9 +62,9 @@ Rutas destino propuestas (ver ADR-0001); pueden ajustarse a la estructura real d
 |---|---|---|---|---|---|
 | N01 | Instalación nueva: perfil vacío, cero PHI, GLP-1 opt-in | domain, ui | G1 | Integ | PLANNED |
 | N02 | Dos episodios de distinta duración/frecuencia; sin fecha de meta inferida | glp1 | G3 | Integ | PLANNED |
-| N03 | PDF laboratorio multipágina: secciones/unidades/rangos sin duplicar | ingestion, ai | G2 | Integ | PLANNED |
+| N03 | PDF laboratorio multipágina: secciones/unidades/rangos sin duplicar | ingestion, ai | G2 | Integ | PARTIAL: pipeline probado; multipágina real = smoke API real |
 | N04 | BIA visual: objetivo vs actual vs tendencia; masa/índice/rango | ingestion, ai | G2 | Integ | PLANNED |
-| N05 | Ambigüedad/contradicción: no inventar; edición por campo con fuente | ingestion, ui | G2 | Integ | PLANNED |
+| N05 | Ambigüedad/contradicción: no inventar; edición por campo con fuente | ingestion, ui | G2 | Integ | PARTIAL: "no inventar" (rechazo sin cita) + sanitización probados; edición por campo en UI |
 | N06 | Distribución canónica: corregir → Progreso/GLP-1/IA; sin copias | storage, domain | G3 | Integ | PLANNED |
 | N07 | Nutrición no punitiva; BMR no prescribe ingesta | nutrition | G4 | Unit | PLANNED |
 | N08 | Datos insuficientes: sin falsa tendencia; manual disponible | analytics, ui | G3 | Integ | PLANNED |
