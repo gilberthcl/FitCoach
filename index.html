@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="FitCoach AI">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FitCoach">
@@ -1704,21 +1704,21 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
   <div class="wizard-steps" id="wiz-step-dots"></div>
   <div class="wizard-body" id="wizard-body">
 
-    <!-- Q0: Cheat day? -->
+    <!-- Q0: Comida fuera del plan (registro neutral, sin juicio) -->
     <div class="wq-block" id="wq-0">
       <span class="wq-section-badge badge-yesterday"> Ayer</span>
-      <div class="wq-title">¿Fue ayer día de cheat?</div>
-      <div class="wq-sub">Un cheat day controlado no arruina el progreso.</div>
+      <div class="wq-title">¿Ayer comiste fuera de tu plan?</div>
+      <div class="wq-sub">Comer distinto un día es parte normal de un plan sostenible. Es solo un registro, sin juicio.</div>
       <div class="wq-chips">
-        <div class="wq-chip" id="wq-cheat-no" onclick="wizSelect('cheat_day','no','wq-cheat-no','wq-cheat-yes')"><div class="wc-icon"></div><div class="wc-label">No, día normal</div></div>
-        <div class="wq-chip" id="wq-cheat-yes" onclick="wizSelect('cheat_day','yes','wq-cheat-no','wq-cheat-yes')"><div class="wc-icon"></div><div class="wc-label">Sí, cheat day</div></div>
+        <div class="wq-chip" id="wq-cheat-no" onclick="wizSelect('cheat_day','no','wq-cheat-no','wq-cheat-yes')"><div class="wc-icon"></div><div class="wc-label">No, fue habitual</div></div>
+        <div class="wq-chip" id="wq-cheat-yes" onclick="wizSelect('cheat_day','yes','wq-cheat-no','wq-cheat-yes')"><div class="wc-icon"></div><div class="wc-label">Sí, comí distinto</div></div>
       </div>
       <div id="wq-cheat-detail" style="display:none;margin-top:10px">
-        <textarea class="wq-text" id="wq-cheat-text" placeholder="¿Qué comiste?" rows="2"></textarea>
+        <textarea class="wq-text" id="wq-cheat-text" placeholder="Si quieres, anota qué comiste (opcional)" rows="2"></textarea>
         <div class="wq-chips" style="margin-top:8px">
-          <div class="wq-chip" id="wq-cheat-mild" onclick="wizSelect('cheat_intensity','mild','wq-cheat-mild','wq-cheat-mod','wq-cheat-wild')"><div class="wc-icon"></div><div class="wc-label">Leve</div></div>
-          <div class="wq-chip" id="wq-cheat-mod" onclick="wizSelect('cheat_intensity','moderate','wq-cheat-mild','wq-cheat-mod','wq-cheat-wild')"><div class="wc-icon"></div><div class="wc-label">Moderado</div></div>
-          <div class="wq-chip" id="wq-cheat-wild" onclick="wizSelect('cheat_intensity','wild','wq-cheat-mild','wq-cheat-mod','wq-cheat-wild')"><div class="wc-icon"></div><div class="wc-label">Extremo</div></div>
+          <div class="wq-chip" id="wq-cheat-mild" onclick="wizSelect('cheat_intensity','mild','wq-cheat-mild','wq-cheat-mod','wq-cheat-wild')"><div class="wc-icon"></div><div class="wc-label">Un poco</div></div>
+          <div class="wq-chip" id="wq-cheat-mod" onclick="wizSelect('cheat_intensity','moderate','wq-cheat-mild','wq-cheat-mod','wq-cheat-wild')"><div class="wc-icon"></div><div class="wc-label">Bastante</div></div>
+          <div class="wq-chip" id="wq-cheat-wild" onclick="wizSelect('cheat_intensity','wild','wq-cheat-mild','wq-cheat-mod','wq-cheat-wild')"><div class="wc-icon"></div><div class="wc-label">Todo el día</div></div>
         </div>
       </div>
     </div>
@@ -1978,8 +1978,8 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
           <div class="sg-card">
             <div class="sg-icon"></div>
             <div class="sg-val" id="sh-kcal-deficit">—</div>
-            <div class="sg-lbl">Déficit prom.</div>
-            <div class="sg-sub" id="sh-kcal-sub">kcal/día</div>
+            <div class="sg-lbl">Balance medio</div>
+            <div class="sg-sub" id="sh-kcal-sub">kcal/día (informativo)</div>
           </div>
           <div class="sg-card">
             <div class="sg-icon"></div>
@@ -2092,7 +2092,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
         <!-- Monthly calorie summary -->
         <div class="st-section">
           <div class="st-section-title">
-            Déficit calórico mensual
+            Balance energético mensual
             <div class="st-period-chips">
               <div class="st-period-chip active" id="mperiod-1" onclick="setMonthPeriod(1)">Este mes</div>
               <div class="st-period-chip" id="mperiod-3" onclick="setMonthPeriod(3)">3 meses</div>
@@ -2400,32 +2400,25 @@ function showScreen(id){
 }
 
 // ═══════════════════════════════════════════════════════════════
-// HARDCODED PROFILE — Gilberth
+// PIN — stored only as a salted SHA-256 hash, never as plaintext.
 // ═══════════════════════════════════════════════════════════════
-var GILBERTH_DEFAULTS = {
-  name: 'Gilberth',
-  height: 170,
-  startWeight: 98,
-  goalWeight: 75,
-  level: 'beginner',
-  lastFeedback: 'right',
-  weekDay: 1,
-  totalSessions: 0,
-  streak: 0,
-  lastSessionDate: null,
-  apiKey: '',
-  currentWeight: 98,
-  workoutDaysPerWeek: 4,
-  workoutDays: [1,2,4,5],  // Mon,Tue,Thu,Fri (0=Sun,6=Sat)
-  lastWeekPlan: null,
-  weekPlanDate: null,
-};
-
-// ═══════════════════════════════════════════════════════════════
-// PIN
-// ═══════════════════════════════════════════════════════════════
-var CORRECT_PIN = '431198';
 var pinEntry = '';
+
+// Compute a salted SHA-256 hex digest of a PIN. Salt is a hex string.
+async function pinHash(pin, saltHex){
+  var enc = new TextEncoder().encode(String(saltHex||'') + ':' + String(pin||''));
+  var buf = await crypto.subtle.digest('SHA-256', enc);
+  return Array.prototype.map.call(new Uint8Array(buf), function(b){ return b.toString(16).padStart(2,'0'); }).join('');
+}
+function pinNewSalt(){
+  var a = new Uint8Array(16); crypto.getRandomValues(a);
+  return Array.prototype.map.call(a, function(b){ return b.toString(16).padStart(2,'0'); }).join('');
+}
+// Build the stored PIN fields {pinSalt, pinHash} from raw digits.
+async function pinMakeStored(pin){
+  var salt = pinNewSalt();
+  return { pinSalt: salt, pinHash: await pinHash(pin, salt) };
+}
 
 function pinPress(d){
   ctx();
@@ -2449,8 +2442,18 @@ function updatePinDots(){
   }
 }
 
-function checkPin(){
-  if(profile && profile.pin && pinEntry === profile.pin){
+async function checkPin(){
+  var ok = false;
+  try{
+    if(profile && profile.pinHash && profile.pinSalt){
+      ok = (await pinHash(pinEntry, profile.pinSalt)) === profile.pinHash;
+    } else if(profile && profile.pin){
+      // Legacy plaintext PIN (pre-migration fallback): accept, then upgrade to a hash.
+      ok = pinEntry === profile.pin;
+      if(ok){ await migratePinToHash(); }
+    }
+  }catch(e){ ok = false; }
+  if(ok){
     bootApp();
   } else {
     document.getElementById('pin-error').textContent = 'PIN incorrecto. Inténtalo de nuevo.';
@@ -2461,6 +2464,19 @@ function checkPin(){
       document.getElementById('pin-error').textContent = '';
     }, 900);
   }
+}
+// One-time migration: replace any legacy plaintext profile.pin with a salted hash.
+async function migratePinToHash(){
+  try{
+    if(profile && profile.pin && !(profile.pinHash && profile.pinSalt)){
+      var st = await pinMakeStored(profile.pin);
+      profile.pinHash = st.pinHash; profile.pinSalt = st.pinSalt;
+      delete profile.pin;
+      store('profile', profile);
+    } else if(profile && profile.pin){
+      delete profile.pin; store('profile', profile);
+    }
+  }catch(e){}
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -2490,8 +2506,11 @@ window.addEventListener('DOMContentLoaded', function(){
   try{ localStorage.removeItem('fc_apikey_backup'); }catch(e){}
   hydrateApiKeyFromSecureStore();
 
+  // Upgrade any legacy plaintext PIN to a salted hash at startup.
+  if(profile.pin && !(profile.pinHash && profile.pinSalt)){ try{ migratePinToHash(); }catch(e){} }
+
   // PIN is optional
-  if(profile.pinEnabled && profile.pin){ showScreen('pin'); }
+  if(profile.pinEnabled && (profile.pinHash || profile.pin)){ showScreen('pin'); }
   else { bootApp(); }
 });
 
@@ -2850,13 +2869,15 @@ function checkWeeklyPlanning(){
   var weekStart = getWeekStart(today);
   if(profile.weekPlanDate === weekStart) return; // already planned this week
 
-  // Show planning modal after a short delay
+  // Show planning modal after a short delay — but only if the user is still on the
+  // home/train context when it fires (never over Documents, Health, Stats, flows, etc).
   setTimeout(function(){
-    openWeekPlanModal();
+    if(currentScreen==='home' || currentScreen==='train') openWeekPlanModal();
   }, 1200);
 }
 
 function openWeekPlanModal(){
+  if(!(currentScreen==='home' || currentScreen==='train')) return;
   // Init buttons from current profile
   var days = profile.workoutDays || [1,2,4,5];
   pendingWdays = days.slice();
@@ -4884,8 +4905,8 @@ async function calcYesterdayStats(){
 function renderDayScoreInSummary(score){
   if(!score) return;
   var gradeClass = {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[score.grade]||'score-c';
-  var defStr = score.deficit ? '▼ Déficit de '+Math.abs(score.kcal_net)+' kcal' : '▲ Excedente de '+Math.abs(score.kcal_net)+' kcal';
-  var defColor = score.deficit ? 'var(--green)' : 'var(--red)';
+  var defStr = (score.kcal_net!=null && score.kcal_net!==undefined) ? ('Balance: '+(score.kcal_net>0?'+':'')+score.kcal_net+' kcal (informativo)') : '';
+  var defColor = 'var(--text-secondary)';
   var badges = (score.badges||[]).map(function(b){ return '<span class="dsc-badge b-'+b.type+'">'+b.text+'</span>'; }).join('');
   var scoreHtml = '<div class="day-score-card" style="margin:0 0 16px;display:block">'
     +'<div class="dsc-header"><div class="dsc-score-circle '+gradeClass+'">'+score.grade+'</div>'
@@ -4917,10 +4938,10 @@ async function scoreDay(dayData){
   var prompt = [
     'You are a supportive nutrition reviewer. Review yesterday supportively and return ONLY JSON. Do not reward skipping meals or penalize specific foods; missing data is unknown, not zero.',
     'ATHLETE: '+(profile.name||'the user')+', '+_pv(cwv,'kg')+', BMI '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
-    'CHEAT DAY YESTERDAY: '+(dayData.cheat_day==='yes'?'YES ('+( dayData.cheat_intensity||'unknown')+') — '+( dayData.cheat_desc||'no description')+'  NOTE: do not penalize if mild/moderate, only flag if wild':'No cheat day'),
+    'OFF-PLAN MEAL YESTERDAY: '+(dayData.cheat_day==='yes'?'YES ('+( dayData.cheat_intensity||'unknown')+') — '+( dayData.cheat_desc||'no description')+'  NOTE: never penalize eating off-plan; treat it as normal and supportive':'No, typical day'),
     'Sleep: '+(dayData.sleep_score||5)+'/10'+(dayData.sleep_under6?' (UNDER 6H)':''),
     'Breakfast: '+(dayData.breakfast||'unknown')+(dayData.breakfast_desc?' - '+dayData.breakfast_desc:'')+(dayData.had_bread?' [BREAD]':''),
-    'Lunch: '+(dayData.lunch_kcal||950)+' kcal estimated ('+(dayData.lunch||'normal')+' - DO NOT re-estimate)',
+    'Lunch: '+(dayData.lunch_kcal!=null?dayData.lunch_kcal+' kcal (user-provided)':'unknown')+' ('+(dayData.lunch||'normal')+')',
     'Water: '+(dayData.water_glasses||0)+' x 600ml bottles',
     'OJ: '+(dayData.oj_glasses||0)+' glasses',
     'Jet large: '+(dayData.jet_large||0)+', Jet small: '+(dayData.jet_small||0)+', Coke Zero: '+(dayData.coke_zero||0)+' big glasses',
@@ -4932,9 +4953,9 @@ async function scoreDay(dayData){
     'Walk yesterday: '+(dayData.walk_yday||'no')+(dayData.walk_duration?' '+dayData.walk_duration+'min '+(dayData.walk_type||''):''),
     'Hardcoded kcal IN: '+(dayData.hardcoded_kcal_in||0)+', Hardcoded kcal OUT: '+(dayData.hardcoded_kcal_out||0),
     'DAY REVIEW: Review yesterday supportively as overall adequacy of hydration, movement and rest. Do NOT reward skipping meals or eating less, and do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
-    'Calculate calories for breakfast_desc, dinner_desc, ate_out_desc. Lunch is already '+( dayData.lunch_kcal||950)+' kcal.',
+    'Calculate calories for breakfast_desc, dinner_desc, ate_out_desc when described; if lunch kcal is unknown, leave it unknown (do not invent a value).',
     'Total kcal_in_total = hardcoded_kcal_in + lunch_kcal + breakfast_kcal + dinner_kcal + ate_out_kcal.',
-    'Return ONLY: {"score":75,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":350,"kcal_in_lunch":950,"kcal_in_total":1580,"kcal_out_exercise":0,"kcal_out_walk":220,"kcal_out_total":220,"kcal_net":-1360,"deficit":false,"summary":"Una oración en español.","coach_message":"Mensaje para Gilberth.","badges":[{"text":"Ejemplo","type":"green"}],"ai_kcal_breakdown":{"breakfast_kcal":350,"dinner_kcal":0,"ate_out_kcal":0}}'
+    'Return ONLY: {"score":75,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":350,"kcal_in_lunch":950,"kcal_in_total":1580,"kcal_out_exercise":0,"kcal_out_walk":220,"kcal_out_total":220,"kcal_net":-1360,"deficit":false,"summary":"Una oración en español.","coach_message":"Mensaje breve para la persona.","badges":[{"text":"Ejemplo","type":"green"}],"ai_kcal_breakdown":{"breakfast_kcal":350,"dinner_kcal":0,"ate_out_kcal":0}}'
   ].join('\n');
   var res = await fetch('https://api.anthropic.com/v1/messages',{
     method:'POST',
@@ -5143,9 +5164,9 @@ function renderDayScore(score){
   if(!cont) return;
   cont.style.display='block';
   var gradeClass = {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[score.grade]||'score-c';
-  var deficitText = score.deficit
-    ? '<span style="color:var(--green)">▼ '+Math.abs(score.kcal_net)+' kcal déficit</span>'
-    : '<span style="color:var(--red)">▲ '+Math.abs(score.kcal_net)+' kcal excedente</span>';
+  var deficitText = (score.kcal_net!=null && score.kcal_net!==undefined)
+    ? '<span style="color:var(--text-secondary)">Balance: '+(score.kcal_net>0?'+':'')+score.kcal_net+' kcal (informativo)</span>'
+    : '';
   var badges = (score.badges||[]).map(function(b){
     return '<span class="dsc-badge b-'+b.type+'">'+b.text+'</span>';
   }).join('');
@@ -5495,7 +5516,7 @@ function renderHabitsPanel(){
     setEl('sh-sleep-sub', avgSleep>=7?' Buen descanso':avgSleep>=5?' Puede mejorar':' Insuficiente');
     setEl('sh-water',avgWater.toFixed(1));
     setEl('sh-kcal-deficit',avgDeficit);
-    setEl('sh-kcal-sub',daysDeficit+' de '+logs.length+' días con déficit');
+    setEl('sh-kcal-sub','kcal/día en '+logs.length+' días registrados (informativo)');
     setEl('sh-walk',walkDays);
     setEl('sh-walk-sub','de '+logs.length+' días registrados');
   }
@@ -6482,7 +6503,7 @@ function obNext(){
 }
 function obPrev(){ if(obIndex>0){ obIndex--; obRender(); } }
 
-function obFinish(){
+async function obFinish(){
   var r = obState;
   profile = {
     name: r.name, gender: r.gender, age: r.age, height: r.height,
@@ -6490,12 +6511,17 @@ function obFinish(){
     goal: r.goal, level: r.level,
     workoutDays: r.workoutDays.slice(), workoutDaysPerWeek: r.workoutDays.length,
     minutesPerSession: r.minutesPerSession, injuries: r.injuries.slice(), activity: r.activity,
-    pin: r.pinEnabled ? r.pinDigits : '', pinEnabled: !!r.pinEnabled,
+    pinEnabled: !!r.pinEnabled,
     onboardingComplete: true, joinDate: new Date().toISOString(),
     totalSessions: 0, streak: 0, lastSessionDate: null,
     apiKey: '', lastFeedback: 'right', weekDay: 1,
     lastWeekPlan: null, weekPlanDate: null
   };
+  // PIN is never stored as plaintext — only a salted SHA-256 hash.
+  if(r.pinEnabled && r.pinDigits && r.pinDigits.length===6){
+    try{ var st = await pinMakeStored(r.pinDigits); profile.pinHash = st.pinHash; profile.pinSalt = st.pinSalt; }
+    catch(e){ profile.pinEnabled = false; }
+  }
   sessions = [];
   weightLog = [{ date: new Date().toISOString(), weight: r.currentWeight, note: 'Peso inicial' }];
   store('profile', profile);
@@ -6515,7 +6541,7 @@ function obClearData(){
 </script>
 <script>
 // ─── APP VERSION + AUTO-UPDATE ───
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '2.0.0';
 (function(){ var el = document.getElementById('app-version'); if(el) el.textContent = APP_VERSION; })();
 
 var swRegistration = null;
