@@ -373,6 +373,35 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 11: training prefs UI — mode + personal-use content override (2.1) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
+      name: 'Pat Lee', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 30
+    })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // gate behaviour measured in calisthenics (bodyweight pool, no equipment needed)
+      const before = (await window.generateOfflineWorkout({})).exercises.length;  // strict default → 0
+      window.toggleUnreviewedLib();                                               // personal-use override ON
+      const unrev = window.load('train_allow_unreviewed', false);
+      const after = (await window.generateOfflineWorkout({})).exercises.length;   // → strength unlocked
+      window.toggleUnreviewedLib();                                               // back OFF
+      const backOff = (await window.generateOfflineWorkout({})).exercises.length; // → strict again
+      // mode selection persists independently (gym w/o equipment is intentionally cardio-only)
+      window.setTrainMode('gym'); const modeGym = window.load('train_mode', null);
+      window.setTrainMode('calisthenics');
+      return { before, after, backOff, unrev, modeGym };
+    });
+    check('Training prefs: strict gate yields no offline strength until opted in', r.before === 0);
+    check('Training prefs: personal-use override persists and unlocks strength work', r.unrev === true && r.after >= 1);
+    check('Training prefs: mode selection persists', r.modeGym === 'gym');
+    check('Training prefs: turning the override back off re-applies the strict gate', r.backOff === 0);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

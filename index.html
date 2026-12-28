@@ -3471,6 +3471,7 @@ function renderProfile(){
   if(toGoalEl) toGoalEl.textContent = kgToGoal!=null ? (kgToGoal.toFixed(1)+' kg hasta tu meta') : '—';
 
   document.getElementById('prof-apikey-input').value = profile.apiKey||'';
+  if(typeof renderTrainingSettings==='function') renderTrainingSettings();
   renderProfileWorkoutDays();
   if(typeof renderNotifSettings==='function') renderNotifSettings();
 }
@@ -3539,6 +3540,29 @@ function setPickerPref(key, val){
 // guarantee generation never dead-ends without an API key / connection (fixes F5).
 function _trainingLib(){ return (window.fc2 && fc2.lib && fc2.lib.training) || null; }
 
+// Training preferences (Perfil → Entrenamiento). Mode + personal-use content policy.
+function setTrainMode(m){
+  if(['calisthenics','gym','mixed'].indexOf(m)===-1) return;
+  store('train_mode', m);
+  renderTrainingSettings();
+  showToast('Modo de entrenamiento: '+({calisthenics:'En casa',gym:'Gimnasio',mixed:'Mixto'}[m]));
+}
+function toggleUnreviewedLib(){
+  var cur = !!load('train_allow_unreviewed', false);
+  store('train_allow_unreviewed', !cur);
+  renderTrainingSettings();
+  showToast(!cur ? 'Biblioteca sin revisión ACTIVADA (uso personal).' : 'Biblioteca sin revisión desactivada.');
+}
+function renderTrainingSettings(){
+  var mode = load('train_mode','calisthenics');
+  ['calisthenics','gym','mixed'].forEach(function(m){
+    var el=document.getElementById('trmode-'+m); if(el) el.classList.toggle('selected', m===mode);
+  });
+  var on = !!load('train_allow_unreviewed', false);
+  var btn=document.getElementById('trunrev-btn');
+  if(btn){ btn.textContent = on ? 'Activado' : 'Desactivado'; btn.classList.toggle('btn-primary', on); btn.classList.toggle('btn-secondary', !on); }
+}
+
 function buildSessionRequestFromProfile(opts){
   opts = opts || {};
   var t = _trainingLib(); if(!t || !t.session) return null;
@@ -3550,10 +3574,17 @@ function buildSessionRequestFromProfile(opts){
   // NOTE: confirmed medical restrictions are surfaced to the AI as context only. The
   // offline engine accepts solely STRUCTURED excludes — we never auto-translate free
   // text into exercise bans, so none are passed here; the offline pool is low-impact.
+  //
+  // Content gate: by default only reviewed ("active") content is programmable, so with
+  // no reviewed media the offline session is mobility + cardio only. A personal-use
+  // opt-in (Ajustes) lets the owner program the not-yet-reviewed bodyweight/equipment
+  // library at their own responsibility; it never relaxes supervision/experience gates.
+  var allowUnreviewed = !!load('train_allow_unreviewed', false);
   return t.session.makeRequest({
     mode: mode, locationId: locationId, instances: instances,
     timeBudgetMin: timeBudget, readiness: opts.readiness || null,
     restDay: !!opts.restDay, dateLocal: todayDateKey(),
+    policy: { allowPendingContent: allowUnreviewed },
   });
 }
 
@@ -6379,6 +6410,26 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
         <button class="choice" id="prof-wday-6" onclick="toggleProfWday(6)">Sáb</button>
       </div>
       <button class="btn btn-secondary btn-block" style="margin-top:12px" onclick="saveProfWorkoutDays()">Guardar días</button>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><h2>Entrenamiento</h2></div>
+      <p class="caption" style="margin-bottom:8px">¿Dónde entrenas normalmente? Esto adapta las sesiones sin conexión.</p>
+      <div class="choice-grid" style="grid-template-columns:repeat(3,1fr)">
+        <button class="choice" id="trmode-calisthenics" onclick="setTrainMode('calisthenics')">En casa</button>
+        <button class="choice" id="trmode-gym" onclick="setTrainMode('gym')">Gimnasio</button>
+        <button class="choice" id="trmode-mixed" onclick="setTrainMode('mixed')">Mixto</button>
+      </div>
+      <div class="panel" style="margin-top:12px">
+        <div class="detail-row" style="align-items:flex-start">
+          <span class="row-main" style="flex:1">
+            <span class="row-title">Biblioteca sin revisión (uso personal)</span>
+            <span class="row-sub" style="display:block;margin-top:2px">Permite programar ejercicios de fuerza cuya guía aún no ha sido revisada por un profesional. Úsalo bajo tu responsabilidad y detente si algo te causa dolor.</span>
+          </span>
+          <button class="btn btn-secondary" id="trunrev-btn" style="margin-left:10px;white-space:nowrap" onclick="toggleUnreviewedLib()">—</button>
+        </div>
+      </div>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Desactivado: las sesiones sin conexión son solo movilidad y cardio suave hasta que se añada contenido revisado. Nunca prescribe dosis, ni ejercicio para compensar comida, ni intensidad máxima.</p>
     </div>
 
     <div class="section">
