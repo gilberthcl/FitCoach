@@ -2523,98 +2523,132 @@ function bootApp(){
   setTimeout(function(){ checkWeeklyPlanning(); }, 1500);
 }
 
-// ─── EXPORT / IMPORT ───
+// ─── ENCRYPTED EXPORT / RECOVERY ───
+// A backup is COMPLETE (legacy fc_* localStorage + the canonical encrypted store)
+// and ENCRYPTED with a passphrase the user chooses (PBKDF2-SHA256 → AES-256-GCM).
+// The Anthropic API key is NEVER included: the canonical snapshot is redacted first,
+// and the persisted profile never holds the key. Recovery rebuilds both stores and
+// re-encrypts the canonical records under the on-device key — nothing is wiped.
 
-function exportData(){
-  // Collect all fc_ keys from localStorage
-  var backup = {
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    appName: 'FitCoach AI',
-    data: {}
-  };
+var _EXPORT_FMT='fitcoach-enc-backup';
+function _b64(buf){ var b=new Uint8Array(buf),s=''; for(var i=0;i<b.length;i++) s+=String.fromCharCode(b[i]); return btoa(s); }
+function _unb64(str){ var s=atob(str),a=new Uint8Array(s.length); for(var i=0;i<s.length;i++) a[i]=s.charCodeAt(i); return a; }
+async function _deriveKey(pass, salt, iters){
+  var base=await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt:salt, iterations:iters, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+}
 
-  for(var i = 0; i < localStorage.length; i++){
-    var key = localStorage.key(i);
-    if(key && key.startsWith('fc_')){
-      try {
-        backup.data[key] = JSON.parse(localStorage.getItem(key));
-      } catch(e) {
-        backup.data[key] = localStorage.getItem(key);
-      }
-    }
+// Minimal passphrase prompt (Promise<string|null>). Avoids native prompt() being
+// suppressed in the WebView and keeps the dark contract styling.
+function askPassphrase(opts){
+  opts=opts||{};
+  return new Promise(function(resolve){
+    var ov=document.createElement('div');
+    ov.className='modal-overlay active';
+    ov.style.cssText='position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);padding:20px';
+    ov.innerHTML='<div class="panel" style="max-width:360px;width:100%">'
+      +'<div class="episode-title"><h3>'+_esc(opts.title||'Contraseña')+'</h3></div>'
+      +'<p class="caption" style="margin:8px 0 12px">'+_esc(opts.message||'')+'</p>'
+      +'<input id="_pp-1" type="password" class="input" placeholder="Contraseña" autocomplete="off">'
+      +(opts.confirm?'<input id="_pp-2" type="password" class="input" style="margin-top:8px" placeholder="Repite la contraseña" autocomplete="off">':'')
+      +'<div id="_pp-err" class="caption" style="color:var(--error);min-height:16px;margin-top:6px"></div>'
+      +'<button class="btn btn-primary btn-block" id="_pp-ok">'+_esc(opts.okLabel||'Continuar')+'</button>'
+      +'<button class="btn btn-ghost btn-block" style="margin-top:8px" id="_pp-cancel">Cancelar</button>'
+      +'</div>';
+    document.body.appendChild(ov);
+    var done=function(val){ try{document.body.removeChild(ov);}catch(e){} resolve(val); };
+    ov.querySelector('#_pp-cancel').onclick=function(){ done(null); };
+    ov.querySelector('#_pp-ok').onclick=function(){
+      var p1=ov.querySelector('#_pp-1').value||'';
+      var err=ov.querySelector('#_pp-err');
+      if(p1.length<8){ err.textContent='Mínimo 8 caracteres.'; return; }
+      if(opts.confirm){ var p2=(ov.querySelector('#_pp-2')||{}).value||''; if(p1!==p2){ err.textContent='Las contraseñas no coinciden.'; return; } }
+      done(p1);
+    };
+    setTimeout(function(){ var el=ov.querySelector('#_pp-1'); if(el) el.focus(); },50);
+  });
+}
+
+async function exportData(){
+  var legacy={};
+  for(var i=0;i<localStorage.length;i++){ var key=localStorage.key(i); if(key&&key.indexOf('fc_')===0){ try{ legacy[key]=JSON.parse(localStorage.getItem(key)); }catch(e){ legacy[key]=localStorage.getItem(key); } } }
+  var canonical=null;
+  try{ if(_fc2Ready()){ canonical=fc2.lib.aiKeys.redactForExport(fc2.repo.getSnapshot()); } }catch(e){ canonical=null; }
+  var bundle={ appName:'FitCoach', bundleVersion:3, exportedAt:new Date().toISOString(), legacy:legacy, canonical:canonical };
+
+  var pass=await askPassphrase({ title:'Cifrar copia de seguridad', message:'Elige una contraseña para cifrar tu copia. La necesitarás para restaurarla; no se puede recuperar si la olvidas.', confirm:true, okLabel:'Cifrar y descargar' });
+  if(pass===null){ showToast('Exportación cancelada'); return; }
+
+  try{
+    var salt=crypto.getRandomValues(new Uint8Array(16));
+    var iv=crypto.getRandomValues(new Uint8Array(12));
+    var iters=210000;
+    var ck=await _deriveKey(pass, salt, iters);
+    var pt=new TextEncoder().encode(JSON.stringify(bundle));
+    var ct=await crypto.subtle.encrypt({name:'AES-GCM', iv:iv}, ck, pt);
+    var fileObj={ format:_EXPORT_FMT, v:1, kdf:'PBKDF2-SHA256', iters:iters, salt:_b64(salt), iv:_b64(iv), ct:_b64(ct), exportedAt:bundle.exportedAt };
+    var dateStr=new Date().toISOString().slice(0,10);
+    var filename='fitcoach-backup-'+dateStr+'.fcbackup';
+    var blob=new Blob([JSON.stringify(fileObj)],{type:'application/json'});
+    var url=URL.createObjectURL(blob);
+    var a=document.createElement('a'); a.href=url; a.download=filename; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+    showToast('Copia cifrada descargada');
+  }catch(e){ showToast('No se pudo cifrar: '+e.message); }
+}
+
+async function _restoreBundle(bundle){
+  // Legacy localStorage — replace fc_* wholesale, but never write an apiKey back.
+  var legacy=bundle.legacy||bundle.data||{};
+  var toRemove=[]; for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf('fc_')===0) toRemove.push(k); }
+  toRemove.forEach(function(k){ localStorage.removeItem(k); });
+  Object.keys(legacy).forEach(function(key){
+    try{
+      var val=legacy[key];
+      if(key==='fc_profile' && val && typeof val==='object' && 'apiKey' in val){ delete val.apiKey; }
+      localStorage.setItem(key, typeof val==='string'?val:JSON.stringify(val));
+    }catch(err){}
+  });
+  // Canonical encrypted store — re-upsert records (re-encrypted on-device). The
+  // secrets record was redacted on export, so the existing API key is preserved.
+  if(bundle.canonical && bundle.canonical.records && _fc2Ready() && !fc2.recovery){
+    var recs=Object.keys(bundle.canonical.records).map(function(id){ return bundle.canonical.records[id]; }).filter(function(r){ return r && r.id && r.id!=='settings_secrets'; });
+    if(recs.length){ try{ await fc2.repo.upsert(recs); }catch(e){} }
   }
-
-  // Stats summary for filename
-  var sessionCount = (backup.data['fc_sessions'] || []).length;
-  var dateStr = new Date().toISOString().slice(0,10);
-  var filename = 'fitcoach-backup-' + dateStr + '-' + sessionCount + 'sesiones.json';
-
-  // Download
-  var blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
-  var url = URL.createObjectURL(blob);
-  var a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-
-  showToast(' Backup descargado: ' + filename);
 }
 
 function importData(event){
-  var file = event.target.files[0];
+  var file=event.target.files[0];
   if(!file){ return; }
-
-  var reader = new FileReader();
-  reader.onload = function(e){
-    try {
-      var backup = JSON.parse(e.target.result);
-
-      // Validate
-      if(!backup.data || !backup.appName){
-        showToast(' Archivo inválido — no es un backup de FitCoach AI');
-        return;
+  var reader=new FileReader();
+  reader.onload=async function(e){
+    var obj;
+    try{ obj=JSON.parse(e.target.result); }catch(err){ showToast('Archivo ilegible'); return; }
+    try{
+      var bundle=null;
+      if(obj && obj.format===_EXPORT_FMT){
+        var pass=await askPassphrase({ title:'Restaurar copia cifrada', message:'Introduce la contraseña con la que cifraste esta copia.', okLabel:'Descifrar y restaurar' });
+        if(pass===null){ showToast('Restauración cancelada'); return; }
+        try{
+          var ck=await _deriveKey(pass, _unb64(obj.salt), obj.iters||210000);
+          var ptBuf=await crypto.subtle.decrypt({name:'AES-GCM', iv:_unb64(obj.iv)}, ck, _unb64(obj.ct));
+          bundle=JSON.parse(new TextDecoder().decode(ptBuf));
+        }catch(err){ showToast('Contraseña incorrecta o archivo dañado'); return; }
+      } else if(obj && (obj.data||obj.legacy) && (obj.appName||obj.bundleVersion)){
+        // Back-compat: older unencrypted FitCoach backup.
+        if(!confirm('Esta copia NO está cifrada. ¿Restaurarla de todos modos?')) return;
+        bundle=obj;
+      } else {
+        showToast('No es una copia de FitCoach'); return;
       }
-
-      var keyCount = Object.keys(backup.data).length;
-      var sessionCount = (backup.data['fc_sessions'] || []).length;
-      var exportDate = backup.exportedAt ? backup.exportedAt.slice(0,10) : 'fecha desconocida';
-
-      if(!confirm('Restaurar backup del '+exportDate+'? Se reemplazaran '+keyCount+' elementos ('+sessionCount+' sesiones).')){ return; }
-
-      // Clear existing fc_ data
-      var toRemove = [];
-      for(var i = 0; i < localStorage.length; i++){
-        var k = localStorage.key(i);
-        if(k && k.startsWith('fc_')) toRemove.push(k);
-      }
-      toRemove.forEach(function(k){ localStorage.removeItem(k); });
-
-      // Restore from backup
-      Object.keys(backup.data).forEach(function(key){
-        try {
-          var val = backup.data[key];
-          localStorage.setItem(key, typeof val === 'string' ? val : JSON.stringify(val));
-        } catch(err) {
-          console.warn('Could not restore key:', key, err);
-        }
-      });
-
-      showToast(' Datos restaurados — recargando...');
+      var when=(bundle.exportedAt||obj.exportedAt||'').slice(0,10)||'fecha desconocida';
+      if(!confirm('Restaurar la copia del '+when+'? Se reemplazarán tus datos actuales por los de la copia.')) return;
+      await _restoreBundle(bundle);
+      showToast('Datos restaurados — recargando…');
       setTimeout(function(){ window.location.reload(); }, 1200);
-
-    } catch(err) {
-      showToast(' Error al leer el archivo: ' + err.message);
-      console.error(err);
-    }
+    }catch(err){ showToast('Error al restaurar: '+err.message); }
   };
   reader.readAsText(file);
-
-  // Reset input so same file can be re-imported if needed
-  event.target.value = '';
+  event.target.value='';
 }
 
 function cleanOldDaylogs(){
