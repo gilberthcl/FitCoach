@@ -1550,6 +1550,16 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
   </div>
 </div>
 
+<!-- ══════════════════════════════════════════════════════ ENTRENO (TRAIN) -->
+<div id="screen-train" class="screen">
+  <div class="app pi">
+    <div class="screen-head"><div><p class="eyebrow">Plan semanal</p><h1 tabindex="-1">Entreno</h1></div>
+      <button class="icon-btn" onclick="openWizard()" aria-label="Registrar bienestar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></button>
+    </div>
+    <div id="train-body"></div>
+  </div>
+</div>
+
 <!-- ══════════════════════════════════════════════════════ HEALTH / GLP-1 -->
 <div id="screen-health" class="screen">
   <div class="app pi">
@@ -3057,6 +3067,46 @@ function renderHomeRecent(){
   });
   html += '</div>';
   cont.innerHTML = html;
+}
+
+function renderTrain(){
+  var b=document.getElementById('train-body'); if(!b) return;
+  var days=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+  var now=new Date(); var dow=now.getDay();
+  var wdays=(profile&&profile.workoutDays)||[1,2,4,5];
+  var isTrainToday=wdays.indexOf(dow)!==-1;
+  var mins=(profile&&(profile.minutesPerSession||profile.sessionMinutes||profile.sessionDuration))||30;
+  var level=(profile&&profile.level==='beginner')?'Principiante':'Intermedio';
+  var cached=load('today_workouts',null);
+  var hasToday = !!(cached && cached.generatedAt && isSameDay(cached.generatedAt, now.toISOString()));
+  var html='';
+  html+='<div class="section"><div class="section-head"><h2>'+days[dow]+(isTrainToday?' · entrenamiento':' · descanso')+'</h2></div>';
+  html+='<article class="hero"><div class="hero-top"><p class="eyebrow">Sesión del día</p><span class="tag '+(hasToday?'confirmed':'')+'">'+(hasToday?'Listas':(isTrainToday?'Pendiente':'Descanso'))+'</span></div>';
+  if(isTrainToday){
+    html+='<h2 class="hero-title">Entrenamiento de hoy</h2><p class="caption">Claude diseñará tu sesión según tu historial y progreso.</p>';
+    html+='<div class="hero-meta"><span><svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-clock"/></svg> '+mins+' min</span><span><svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-train"/></svg> '+level+'</span></div>';
+    html+='<button class="btn btn-dark btn-block" onclick="handleStartWorkout()">'+(hasToday?'Ver mis rutinas':'Generar rutinas para hoy')+' '+HERO_ARROW+'</button>';
+  } else {
+    html+='<h2 class="hero-title">Día de descanso</h2><p class="caption">Hoy toca recuperar. Puedes registrar tu bienestar o ajustar tu plan desde tu perfil.</p>';
+    html+='<button class="btn btn-dark btn-block" onclick="openWizard()">Registrar bienestar '+HERO_ARROW+'</button>';
+  }
+  html+='</article></div>';
+  html+='<div class="section"><div class="section-head"><h2>Próximas actividades</h2></div><div class="list">';
+  var count=0;
+  for(var i=1;i<=7 && count<5;i++){ var dd=new Date(now); dd.setDate(now.getDate()+i); var wd=dd.getDay(); var train=wdays.indexOf(wd)!==-1;
+    html+='<div class="list-row"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#'+(train?'i-train':'i-minus')+'"/></svg></span><span class="row-main"><span class="row-title">'+(train?'Entrenamiento':'Descanso')+'</span><span class="row-sub">'+days[wd]+'</span></span>'+(train?('<span class="row-end">'+mins+' min</span>'):'')+'</div>';
+    count++;
+  }
+  html+='</div></div>';
+  var months=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  html+='<div class="section"><div class="section-head"><h2>Sesiones recientes</h2>'+(sessions.length?'<button class="text-btn" onclick="navTo(\'stats\')">Historial <svg class="icon icon-sm" aria-hidden=\"true\" viewBox="0 0 24 24"><use href="#i-chevron"/></svg></button>':'')+'</div>';
+  if(sessions.length){
+    html+='<div class="list">'+sessions.slice().reverse().slice(0,4).map(function(s){ var d=new Date(s.date); var dStr=isNaN(d)?'':(d.getDate()+' '+months[d.getMonth()]); var focus=s.focusArea||'Entreno'; var icon=/cardio|walk|camin/i.test(focus)?'i-walk':'i-train'; return '<div class="list-row"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#'+icon+'"/></svg></span><span class="row-main"><span class="row-title">'+esc(s.title||'Sesión')+'</span><span class="row-sub">'+dStr+' · '+esc(focus)+'</span></span><span class="row-end">'+(s.duration||0)+' min</span></div>'; }).join('')+'</div>';
+  } else {
+    html+='<p class="caption" style="padding:12px 0">Aún no hay sesiones registradas.</p>';
+  }
+  html+='</div>';
+  b.innerHTML=html;
 }
 
 function renderLastSession(){
@@ -5179,13 +5229,13 @@ function walkDaysInWeek(logs,days){
 
 // ─── NAV INTEGRATION ───
 function navTo(tab){
-  // 'train' has no standalone screen yet → routes to home (workout generation lives there).
-  var screenFor = { home:'home', train:'home', health:'health', stats:'stats', profile:'profile' };
+  var screenFor = { home:'home', train:'train', health:'health', stats:'stats', profile:'profile' };
   var navFor    = { home:'home', train:'train', health:'health', stats:'stats', profile:'profile' };
   var target = screenFor[tab] || 'home';
   if(target==='stats') renderStats();
   else if(target==='profile') renderProfile();
   else if(target==='health') renderHealth();
+  else if(target==='train') renderTrain();
   showScreen(target);
   // Drive the single global bottom nav.
   var cur = navFor[tab] || 'home';
@@ -5194,7 +5244,7 @@ function navTo(tab){
 }
 // Keep the global nav highlight in sync when a screen is shown directly.
 function syncNavHighlight(id){
-  var map={home:'home',health:'health',stats:'stats',profile:'profile',documents:'health'};
+  var map={home:'home',train:'train',health:'health',stats:'stats',profile:'profile',documents:'health',docs:'health'};
   var cur=map[id]; if(!cur) return;
   document.querySelectorAll('#pi-nav .nav-item').forEach(function(el){
     if(el.getAttribute('data-nav')===cur) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
