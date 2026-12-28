@@ -3561,6 +3561,77 @@ function renderTrainingSettings(){
   var on = !!load('train_allow_unreviewed', false);
   var btn=document.getElementById('trunrev-btn');
   if(btn){ btn.textContent = on ? 'Activado' : 'Desactivado'; btn.classList.toggle('btn-primary', on); btn.classList.toggle('btn-secondary', !on); }
+  _renderEquipCount();
+}
+
+// ── Mi equipamiento: owner-confirmed inventory that feeds planner eligibility ──
+var EQUIP_LOC = 'loc_default';
+var EQUIP_FAMILY_LABELS = { cardio:'Cardio', machine:'Máquinas', cable:'Poleas', barbell:'Barra', free_weight:'Peso libre', calisthenics:'Calistenia', conditioning:'Acondicionamiento', accessory:'Accesorios' };
+
+function _confirmedTypeIds(){
+  var t=_trainingLib(); if(!t) return {};
+  var map={};
+  try { (t.inventory.readInstances(fc2.repo, {locationId:EQUIP_LOC})||[]).forEach(function(i){ if(i.confirmationStatus==='confirmed') map[i.typeId]=i.id; }); } catch(e){}
+  return map;
+}
+function _renderEquipCount(){
+  var el=document.getElementById('equip-count'); if(!el) return;
+  var n=Object.keys(_confirmedTypeIds()).length;
+  el.textContent = n ? (n+' confirmado'+(n===1?'':'s')) : 'ninguno';
+}
+async function _ensureDefaultLocation(){
+  var t=_trainingLib(); if(!t) return;
+  try { var locs=t.inventory.readLocations(fc2.repo)||[]; if(!locs.some(function(l){return l.id===EQUIP_LOC;})){ await fc2.repo.upsert([t.inventory.locationToRecord({id:EQUIP_LOC, name:'Mi lugar', kind:'home'})]); } } catch(e){ console.warn('ensure loc', e&&e.message); }
+}
+async function openEquipModal(){
+  var t=_trainingLib();
+  if(!t){ showToast('Inventario no disponible.'); return; }
+  await _ensureDefaultLocation();
+  renderEquipList();
+  document.getElementById('equip-modal').classList.add('active');
+}
+function closeEquipModal(){ document.getElementById('equip-modal').classList.remove('active'); _renderEquipCount(); }
+function renderEquipList(){
+  var t=_trainingLib(); var cont=document.getElementById('equip-list'); if(!t||!cont) return;
+  var types = t.catalog.EQUIPMENT_TYPES || [];
+  var confirmed = _confirmedTypeIds();
+  var byFam = {};
+  types.forEach(function(ty){ (byFam[ty.family]=byFam[ty.family]||[]).push(ty); });
+  var html='';
+  Object.keys(byFam).forEach(function(fam){
+    html += '<div class="eyebrow" style="margin:12px 0 6px">'+(EQUIP_FAMILY_LABELS[fam]||fam)+'</div><div class="list">';
+    byFam[fam].forEach(function(ty){
+      var isOn = !!confirmed[ty.id];
+      var name = (ty.labels&&(ty.labels.es||ty.labels.en))||ty.id;
+      html += '<div class="list-row" style="cursor:pointer" onclick="toggleEquip(\''+ty.id+'\')">'
+        + '<span class="row-main"><span class="row-title">'+name+'</span>'
+        + '<span class="row-sub">'+(isOn?'Confirmado — se usará en tus sesiones':'Toca para confirmar que lo tienes')+'</span></span>'
+        + '<span class="row-end"><span class="tag '+(isOn?'positive':'neutral')+'">'+(isOn?'Sí':'—')+'</span></span></div>';
+    });
+    html += '</div>';
+  });
+  cont.innerHTML = html;
+}
+async function toggleEquip(typeId){
+  var t=_trainingLib(); if(!t) return;
+  var confirmed=_confirmedTypeIds();
+  try {
+    if(confirmed[typeId]){
+      await t.inventory.removeInstance(fc2.repo, confirmed[typeId]);
+    } else {
+      var type=t.catalog.getEquipmentType(typeId); if(!type){ showToast('Tipo desconocido.'); return; }
+      // Owner confirms the item exists AND that its capabilities are usable (physical
+      // verification is the owner's responsibility). Load scale stays "unknown" —
+      // never invented.
+      var inst=t.equipment.makeInstance({
+        id:'eq_'+typeId, locationId:EQUIP_LOC, typeId:typeId,
+        confirmationStatus:'confirmed', condition:'ok', confirmedAt:new Date().toISOString(),
+        capabilitiesConfirmed: type.capabilities.slice(),
+      });
+      await t.inventory.upsertInstance(fc2.repo, inst);
+    }
+  } catch(e){ console.warn('toggleEquip', e&&e.message); showToast('No se pudo guardar.'); return; }
+  renderEquipList();
 }
 
 function buildSessionRequestFromProfile(opts){
@@ -6420,6 +6491,7 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
         <button class="choice" id="trmode-gym" onclick="setTrainMode('gym')">Gimnasio</button>
         <button class="choice" id="trmode-mixed" onclick="setTrainMode('mixed')">Mixto</button>
       </div>
+      <button class="btn btn-secondary btn-block" style="margin-top:12px" onclick="openEquipModal()">Mi equipamiento <span id="equip-count" class="tag neutral" style="margin-left:6px"></span></button>
       <div class="panel" style="margin-top:12px">
         <div class="detail-row" style="align-items:flex-start">
           <span class="row-main" style="flex:1">
@@ -6506,6 +6578,16 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
   </div>
 </div>
 
+
+<!-- MI EQUIPAMIENTO (2.1) -->
+<div class="weight-modal" id="equip-modal">
+  <div class="weight-modal-card" style="max-height:86vh;overflow:auto;text-align:left">
+    <div class="wm-title">Mi equipamiento</div>
+    <div class="wm-sub">Marca lo que tienes y puedes usar con seguridad. Confírmalo solo tras verificarlo físicamente; las sesiones de gimnasio usan únicamente el equipo confirmado.</div>
+    <div id="equip-list" style="margin-top:8px"></div>
+    <button class="btn btn-primary btn-lg" style="margin-top:14px" onclick="closeEquipModal()">Listo</button>
+  </div>
+</div>
 
 <!-- DEV PANEL -->
 <div class="weight-modal" id="dev-panel-modal">

@@ -432,6 +432,40 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 13: equipment manager → inventory → planner eligibility loop (2.1) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
+      name: 'Gil T', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 40
+    })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      await window._ensureDefaultLocation();
+      window.store('train_allow_unreviewed', true);   // personal-use override
+      window.store('train_mode', 'gym');
+      const gymNoEquip = (await window.generateOfflineWorkout({})).exercises.length; // gym w/o equip → 0
+      await window.toggleEquip('dumbbells');
+      await window.toggleEquip('adjustable_bench');
+      const confirmed = Object.keys(window._confirmedTypeIds()).length;
+      const gymWithEquip = (await window.generateOfflineWorkout({})).exercises.length;
+      // confirmation persists through the ENCRYPTED canonical store (not localStorage)
+      const inStore = window.fc2.repo.listByKind('equipment_instance').filter(x => x.data && x.data.confirmationStatus === 'confirmed').length;
+      await window.toggleEquip('dumbbells');  // un-confirm one
+      const afterRemove = Object.keys(window._confirmedTypeIds()).length;
+      // mandatory cardio still present in the gym session
+      const wo = await window.generateOfflineWorkout({});
+      return { gymNoEquip, gymWithEquip, confirmed, inStore, afterRemove, gymCardio: wo.cardio.length };
+    });
+    check('Equipment: gym mode with no confirmed equipment yields no strength (not fabricated)', r.gymNoEquip === 0);
+    check('Equipment: confirming equipment unlocks gym strength via planner eligibility', r.confirmed === 2 && r.gymWithEquip >= 1);
+    check('Equipment: confirmations persist in the encrypted canonical store', r.inStore === 2);
+    check('Equipment: un-confirming removes the instance', r.afterRemove === 1);
+    check('§14: gym session still includes mandatory cardio', r.gymCardio >= 1);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
