@@ -27,6 +27,7 @@ import * as trainingEquipment from '../training/equipment.mjs';
 import * as trainingSession from '../training/session.mjs';
 import * as trainingPlanner from '../training/planner.mjs';
 import * as trainingInventory from '../training/inventory.mjs';
+import * as updater from '../updates/updater.mjs';
 import * as nutrition from '../nutrition/review.mjs';
 
 // training keeps the legacy engine exports at the top level (back-compat) and adds
@@ -40,7 +41,7 @@ const training = {
   inventory: trainingInventory,
 };
 
-const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, nutrition };
+const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, updater, nutrition };
 
 async function nativeKeyProvider(kv) {
   const plugin = globalThis.Capacitor?.Plugins?.SecureKey;

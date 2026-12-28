@@ -7006,8 +7006,58 @@ if('serviceWorker' in navigator){
   });
 }
 
+// GitHub repo that publishes FitCoach releases (public; trusted constant).
+var UPDATE_OWNER = 'gilberthcl', UPDATE_REPO = 'FitCoach';
+
+// Native in-app update (Android): consult GitHub releases, validate the manifest with
+// the audited fc2.lib.updater logic, verify the download by SHA-256, then let the OS
+// install it. Never silently swaps a differently-signed build (fixes F6).
+async function _nativeCheckForUpdate(plugin, U){
+  var toast=function(m){ if(typeof showToast==='function') showToast(m); };
+  toast('Buscando actualización...');
+  var installed, rel;
+  try { installed = await plugin.getInstalledInfo(); }
+  catch(e){ toast('No se pudo leer la versión instalada.'); return; }
+  try { rel = await plugin.fetchText({ url: U.latestReleaseEndpoint(UPDATE_OWNER, UPDATE_REPO) }); }
+  catch(e){ toast('Sin conexión para buscar actualizaciones.'); return; }   // error, NOT "up to date"
+  if(rel.status === 404){ toast('✓ No hay una versión más reciente publicada.'); return; }
+  if(rel.status >= 400){ toast('No se pudo consultar las versiones ('+rel.status+').'); return; }
+  var parsed;
+  try { parsed = U.parseRelease(JSON.parse(rel.body)); } catch(e){ parsed = { ok:false, reason:'respuesta no válida' }; }
+  if(!parsed.ok){ toast('Publicación de versión no utilizable: '+parsed.reason); return; }
+  var man;
+  try { var mr = await plugin.fetchText({ url: parsed.manifestUrl }); man = JSON.parse(mr.body); }
+  catch(e){ toast('No se pudo leer el manifiesto de actualización.'); return; }
+  var decision = U.decideUpdate({
+    installed: { packageId: installed.packageId, versionCode: installed.versionCode },
+    manifest: man, platformSdk: installed.sdkInt,
+  });
+  if(decision.action === 'up_to_date'){ toast('✓ Ya tienes la última versión ('+installed.versionName+').'); return; }
+  if(decision.action === 'incompatible'){ toast('Actualización no compatible: '+decision.reason); return; }
+  if(decision.action === 'reject'){ toast('Actualización rechazada: '+decision.reason); return; }
+  if(decision.action === 'error'){ toast(decision.reason); return; }
+  // action === 'update'
+  toast('Descargando '+man.versionName+'...');
+  var dl;
+  try { dl = await plugin.download({ url: parsed.apkUrl, sha256: man.sha256 }); }
+  catch(e){ toast('Descarga fallida o verificación SHA-256 incorrecta.'); return; }
+  try {
+    var ci = await plugin.canInstall();
+    if(!ci.canInstall){ toast('Permite "instalar apps desconocidas" para FitCoach y vuelve a intentarlo.'); await plugin.openInstallSettings(); return; }
+    await plugin.requestInstall({ path: dl.path });   // OS shows the install prompt + verifies signature
+  } catch(e){ toast('No se pudo iniciar la instalación: '+(e&&e.message||e)); }
+}
+
 // Manual "Buscar actualizaciones" button.
 async function checkForUpdate(){
+  // Prefer the real native updater on Android; fall back to the web service worker.
+  try {
+    var isNative = !!(window.Capacitor && (Capacitor.isNativePlatform ? Capacitor.isNativePlatform() : Capacitor.platform && Capacitor.platform!=='web'));
+    var plugin = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.FitCoachUpdater;
+    var U = window.fc2 && fc2.lib && fc2.lib.updater;
+    if(isNative && plugin && U){ await _nativeCheckForUpdate(plugin, U); return; }
+  } catch(e){ /* fall through to web */ }
+
   if(!('serviceWorker' in navigator)){
     if(typeof showToast==='function') showToast('Tu navegador no soporta actualizaciones');
     return;

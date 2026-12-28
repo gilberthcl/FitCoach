@@ -402,6 +402,36 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 12: updater decision logic exposed to the UI; web fallback safe (F6) ──
+  {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(() => {
+      const U = window.fc2 && fc2.lib && fc2.lib.updater;
+      if (!U) return { exposed: false };
+      const base = { schemaVersion:1, channel:'stable', packageId:'io.github.gilberthcl.fitcoach', versionName:'2.1.0', versionCode:20100, tag:'v2.1.0', assetName:'a.apk', size:1, sha256:'b'.repeat(64), signingCertSha256:'c'.repeat(64), minSdk:23 };
+      const inst = { packageId:'io.github.gilberthcl.fitcoach', versionCode:20000 };
+      return {
+        exposed: true,
+        update: U.decideUpdate({ installed: inst, manifest: base, platformSdk: 34 }).action,
+        downgrade: U.decideUpdate({ installed: inst, manifest: { ...base, versionCode: 19999 } }).action,
+        onError: U.decideUpdate({ installed: inst, manifest: null, fetchError: 'timeout' }).action,
+        badHost: U.hostAllowed('https://evil.example.com/x.apk'),
+        ghHost: U.hostAllowed('https://github.com/a/b/releases/download/v/x.apk'),
+      };
+    });
+    // the web fallback must run without a native plugin and without throwing
+    let webThrew = false;
+    try { await p.evaluate(() => window.checkForUpdate()); } catch (e) { webThrew = true; }
+    check('F6: audited updater logic is exposed to the UI (fc2.lib.updater)', r.exposed);
+    check('F6: newer build ⇒ update; older ⇒ reject; transport error ⇒ error (never up-to-date)', r.update === 'update' && r.downgrade === 'reject' && r.onError === 'error');
+    check('F6: release host allowlist (github allowed, arbitrary host blocked)', r.ghHost === true && r.badHost === false);
+    check('F6: manual check runs on web with no native plugin (no throw)', webThrew === false);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
