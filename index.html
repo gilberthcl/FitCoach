@@ -316,13 +316,14 @@ body{
 .ctrl-pause-btn.paused{background:var(--green);color:#051a12}
 .ctrl-pause-btn:active{transform:scale(.97)}
 
-/* Secondary controls */
-.ctrl-sec-row{display:flex;gap:10px}
+/* Secondary controls — 2×2 grid so labels never collide or overflow at phone widths */
+.ctrl-sec-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ctrl-sec-btn{
-  flex:1;padding:14px 10px;border-radius:var(--rsm);border:none;
+  min-width:0;padding:13px 8px;border-radius:var(--rsm);border:none;
   background:var(--surface2);color:var(--text2);font-size:13px;font-weight:700;
   cursor:pointer;font-family:inherit;
   display:flex;align-items:center;justify-content:center;gap:6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   transition:all .18s;border:1px solid var(--border2);
 }
 .ctrl-sec-btn:active{transform:scale(.97)}
@@ -6183,7 +6184,7 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
         Saltar <span class="icon"></span>
       </button>
       <button class="ctrl-sec-btn" onclick="addRestTime(30)">
-        <span class="icon">+30s</span> descanso
+        <span class="icon">+30s</span>
       </button>
       <button class="ctrl-sec-btn" onclick="confirmCompleteWorkout()" style="color:var(--green)">
         <span class="icon"></span> Completar
@@ -6655,7 +6656,13 @@ function _weightChart(pts){
   var vals=p.map(function(x){return x.kg;}); var min=Math.min.apply(null,vals),max=Math.max.apply(null,vals);
   if(max===min){ max=min+1; min=min-1; } var pad=(max-min)*0.15; min-=pad; max+=pad;
   var X0=40,X1=300,Y0=18,Y1=72;
-  function X(i){ return X0+(X1-X0)*(i/(p.length-1)); } function Y(v){ return Y1-(Y1-Y0)*((v-min)/(max-min)); }
+  // X is proportional to the real elapsed time between measurements, not the index,
+  // so irregular measurement gaps are shown truthfully (no even spacing).
+  var ts=p.map(function(x){ var t=new Date(x.date).getTime(); return isNaN(t)?null:t; });
+  var tValid=ts.every(function(t){return t!=null;});
+  var t0=tValid?ts[0]:0, tN=tValid?ts[p.length-1]:1; if(tN===t0) tN=t0+1;
+  function X(i){ return tValid ? (X0+(X1-X0)*((ts[i]-t0)/(tN-t0))) : (X0+(X1-X0)*(i/(p.length-1))); }
+  function Y(v){ return Y1-(Y1-Y0)*((v-min)/(max-min)); }
   var d='M'+p.map(function(x,i){return X(i).toFixed(0)+' '+Y(x.kg).toFixed(0);}).join('L');
   var mid=(min+max)/2;
   var pointsSvg=p.map(function(x,i){ var last=i===p.length-1; return '<circle class="'+(last?'last':'point')+'" cx="'+X(i).toFixed(0)+'" cy="'+Y(x.kg).toFixed(0)+'" r="'+(last?4.5:3.5)+'"/>'; }).join('');
@@ -6664,6 +6671,35 @@ function _weightChart(pts){
     +'<text x="0" y="'+(Y(max)+3).toFixed(0)+'">'+max.toFixed(1)+'</text><text x="0" y="'+(Y(mid)+3).toFixed(0)+'">'+mid.toFixed(1)+'</text><text x="0" y="'+(Y(min)+3).toFixed(0)+'">'+min.toFixed(1)+'</text>'
     +'<path class="trace" d="'+d+'"/>'+pointsSvg
     +'<text x="35" y="88">'+_dlabel(p[0].date)+'</text><text x="304" y="88" text-anchor="end">'+_dlabel(p[p.length-1].date)+'</text></svg>';
+}
+
+// Confirmed weight observations (from documents) as chart points.
+function _confirmedWeightPoints(){
+  if(!_fc2Ready()) return [];
+  var out=[];
+  var obs=fc2.repo.listByKind('observation').filter(function(r){return (r.id||'').indexOf('obs_')===0;});
+  obs.forEach(function(r){
+    var d=r.data||{};
+    var unit=(d.canonical&&d.canonical.unit)||d.originalUnit||'';
+    var val=(d.canonical&&typeof d.canonical.value==='number')?d.canonical.value:Number(d.originalValue);
+    var isWeight=/kg/i.test(String(unit)) || /peso|weight/i.test(String(d.rawLabel||''));
+    if(isWeight && typeof val==='number' && !isNaN(val) && val>0 && val<400){
+      var date=d.observedAt||d.date||r.confirmedAt||r.createdAt||null;
+      if(date) out.push({date:date, kg:val, src:'documento'});
+    }
+  });
+  return out;
+}
+// Short, labeled summary of the most recent confirmed observations for AI context.
+// User-confirmed data only; never raw document text. Kept compact and non-identifying.
+function _confirmedObservationsSummary(maxItems){
+  if(!_fc2Ready()) return '';
+  try{
+    var obs=fc2.repo.listByKind('observation').filter(function(r){return (r.id||'').indexOf('obs_')===0;});
+    if(!obs.length) return '';
+    obs=obs.slice().sort(function(a,b){ return String(b.confirmedAt||'').localeCompare(String(a.confirmedAt||'')); }).slice(0, maxItems||6);
+    return obs.map(function(r){ var d=r.data||{}; var u=(d.canonical&&d.canonical.unit)||d.originalUnit||''; var val=(d.canonical&&d.canonical.value!=null)?d.canonical.value:d.originalValue; return (d.rawLabel||'dato')+': '+val+' '+u; }).join('; ');
+  }catch(e){ return ''; }
 }
 
 function renderHealth(){
@@ -6690,6 +6726,8 @@ function renderHealth(){
       +'<div class="episode-title"><h2>'+weekLabel+'</h2><span class="tag neutral">En seguimiento</span></div>'
       +_episodeMeter(weeksElapsed, v.durationWeeks)
       +'<p class="caption">Inicio '+_dlabel(v.startDate)+(v.medicationName?(' · '+_esc(v.medicationName)):'')+(v.goal&&v.goal.note?(' · Meta: '+_esc(v.goal.note)):'')+'</p>'
+      +'<div class="detail-row" style="padding-top:8px"><span class="secondary">Duración estimada</span><button class="text-btn" onclick="glp1EditDuration(\''+ep.id+'\')">'+(v.durationWeeks!=null?(v.durationWeeks+' semanas · editar'):'sin definir · añadir')+'</button></div>'
+      +'<div id="ep-dur-edit" style="display:none;margin-top:8px">'+_fld('Duración en semanas (opcional)','<input id="ep-dur-new" type="number" min="1" class="input" value="'+(v.durationWeeks!=null?v.durationWeeks:'')+'">')+'<button class="btn btn-secondary btn-block" onclick="glp1SaveDuration(\''+ep.id+'\')">Guardar duración</button></div>'
       +'<p class="caption" style="color:var(--text-muted);font-size:11px">La meta y la duración son independientes; el tiempo es contexto, no una cuenta regresiva hacia un peso.</p>'
       +'</article>';
   } else {
@@ -6702,7 +6740,12 @@ function renderHealth(){
   }
 
   var wl=(load('weightLog',[])||[]);
-  var pts=wl.map(function(e){return {date:e.date, kg:e.weight};}).filter(function(p){return typeof p.kg==='number'&&p.date;}).sort(function(a,b){return new Date(a.date)-new Date(b.date);});
+  var pts=wl.map(function(e){return {date:e.date, kg:e.weight, src:'manual'};}).filter(function(p){return typeof p.kg==='number'&&p.date;});
+  // Merge confirmed weight observations from documents (e.g. BIA scales / labs).
+  try{
+    _confirmedWeightPoints().forEach(function(o){ pts.push(o); });
+  }catch(e){}
+  pts=pts.sort(function(a,b){return new Date(a.date)-new Date(b.date);});
   html += '<div class="section"><div class="section-head"><h2>Composición corporal</h2></div>';
   if(pts.length){
     var lastP=pts[pts.length-1];
@@ -6749,6 +6792,23 @@ async function glp1CreateEpisode(){
     await fc2.repo.upsert([ep]); showToast('Episodio creado'); renderHealth();
   }catch(e){ showToast('No se pudo crear: '+e.message); }
 }
+function glp1EditDuration(epId){ var e=document.getElementById('ep-dur-edit'); if(e) e.style.display = (e.style.display==='none'?'block':'none'); }
+async function glp1SaveDuration(epId){
+  if(!_fc2Ready()||fc2.recovery){ showToast('Almacenamiento no disponible'); return; }
+  var raw=(document.getElementById('ep-dur-new')||{}).value;
+  var weeks=parseInt(raw,10);
+  var dur = (raw==='' ? null : (isNaN(weeks)||weeks<1 ? null : weeks));
+  try{
+    var recs=fc2.repo.listByKind('glp1_episode').filter(function(r){return r.id===epId;});
+    if(!recs.length){ showToast('Episodio no encontrado'); return; }
+    var rec=recs[0];
+    var updated={}; Object.keys(rec).forEach(function(k){ updated[k]=rec[k]; });
+    updated.data={}; Object.keys(rec.data).forEach(function(k){ updated.data[k]=rec.data[k]; });
+    updated.data.durationWeeks=dur;
+    await fc2.repo.upsert([updated]);
+    showToast('Duración actualizada'); renderHealth();
+  }catch(e){ showToast('No se pudo actualizar: '+e.message); }
+}
 async function glp1AddDose(epId){
   if(!_fc2Ready()||fc2.recovery){ showToast('Almacenamiento no disponible'); return; }
   var date=(document.getElementById('dose-date')||{}).value;
@@ -6786,13 +6846,30 @@ function renderDocs(){
 }
 function _fileToBase64(file){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ var s=String(r.result||''); res(s.slice(s.indexOf(',')+1)); }; r.onerror=rej; r.readAsDataURL(file); }); }
 
-async function docsExtract(){
+// Step 1 — explicit, per-send consent. Nothing leaves the device until the user
+// confirms THIS transmission. No "remember" shortcut; the gate shows every time.
+function docsExtract(){
+  if(!_fc2Ready()){ showToast('Almacenamiento no disponible'); return; }
+  if(!profile.apiKey){ showApiKeyModal(); return; }
+  var fin=document.getElementById('doc-file'); var f=fin&&fin.files&&fin.files[0];
+  if(!f){ showToast('Selecciona un archivo'); return; }
+  var res=document.getElementById('docs-result'); if(!res) return;
+  res.innerHTML='<div class="panel" style="border-color:var(--accent-secondary)">'
+    +'<div class="episode-title"><h3>Confirmar envío a Anthropic</h3></div>'
+    +'<p class="caption" style="margin:8px 0 12px">Para extraer los datos, el contenido de <b>'+_esc(f.name||'tu documento')+'</b> saldrá de tu dispositivo y se enviará a Anthropic (Claude) para procesarlo. Esto ocurre solo si lo confirmas ahora. Nada se guarda sin tu confirmación posterior de cada valor.</p>'
+    +'<button class="btn btn-primary btn-block" onclick="docsDoExtract()">Enviar a Anthropic y extraer</button>'
+    +'<button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="document.getElementById(\'docs-result\').innerHTML=\'\'">Cancelar</button>'
+    +'</div>';
+}
+
+// Step 2 — only reached after the user explicitly consented in docsExtract().
+async function docsDoExtract(){
   if(!_fc2Ready()){ showToast('Almacenamiento no disponible'); return; }
   if(!profile.apiKey){ showApiKeyModal(); return; }
   var fin=document.getElementById('doc-file'); var f=fin&&fin.files&&fin.files[0];
   if(!f){ showToast('Selecciona un archivo'); return; }
   var kind=(f.type.indexOf('pdf')>=0)?'pdf':'image';
-  var res=document.getElementById('docs-result'); res.innerHTML='<div style="color:var(--text3);padding:12px 0">Extrayendo con IA…</div>';
+  var res=document.getElementById('docs-result'); res.innerHTML='<div style="color:var(--text3);padding:12px 0">Enviando a Anthropic y extrayendo…</div>';
   try{
     var dataBase64=await _fileToBase64(f);
     var req=fc2.lib.ingestion.buildExtractionRequest({ documentType:(document.getElementById('doc-type')||{}).value||'unknown', files:[{kind:kind, mediaType:f.type, dataBase64:dataBase64}] });
