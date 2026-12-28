@@ -916,7 +916,7 @@ body{
   border-bottom:2.5px solid transparent;
   transition:all .2s;
 }
-.stats-tab.active{color:var(--accent2);border-bottom-color:var(--accent)}
+.stats-tab.active{color:var(--ink);border-bottom-color:var(--accent)}
 
 /* Tab content panels */
 .stats-panel{display:none;padding:16px 0 0}
@@ -935,7 +935,7 @@ body{
   cursor:pointer;border:1px solid var(--border2);color:var(--text3);
   transition:all .18s;text-transform:uppercase;letter-spacing:.4px;
 }
-.st-period-chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.st-period-chip.active{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 
 /* ── Day score row (habit log list) ── */
 .habit-row{
@@ -993,8 +993,8 @@ body{
 /* ── Summary stats grid ── */
 .summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 20px;margin-bottom:20px}
 .sg-card{
-  background:var(--surface);border:1px solid var(--border2);
-  border-radius:var(--rsm);padding:14px;
+  background:var(--card);border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px 14px;
 }
 .sg-icon{font-size:20px;margin-bottom:6px}
 .sg-val{font-size:26px;font-weight:800;letter-spacing:-1px}
@@ -1380,7 +1380,13 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
 .progress-line > span { display:block; height:100%; background:var(--accent-secondary); }
 .choice-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .choice { min-height:56px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--card); color:var(--ink); font-weight:600; padding:12px 8px; }
-.choice[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.choice[aria-pressed="true"], .choice.selected { border-color:var(--accent); color:var(--accent); }
+.choice-grid-7 { grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
+.choice-grid-7 .choice { min-height:46px; padding:10px 2px; font-size:13px; }
+.avatar.lg { width:64px; height:64px; font-size:21px; }
+.profile-identity-main { display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
+.app.app-flush { padding-left:0; padding-right:0; }
+.app-flush .screen-head { padding-left:20px; padding-right:20px; }
 @media (min-width:620px){ .app{padding-inline:32px;} .hero{padding:24px;} .hero-title{font-size:36px;} .stat-tile{padding-inline:24px;} .hero .btn{max-width:300px;} .pi-nav{padding-inline:24px;} }
 @media (max-width:340px){ .app{padding-inline:16px;} .app h1{font-size:30px;} .stat-tile{padding-inline:8px;} .hero{padding:16px;} .hero-title{font-size:26px;} .pi-nav{padding-inline:6px;} }
 
@@ -1895,14 +1901,13 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
 
 <!-- ══════════════════════════════════════════════════════ STATS SCREEN -->
 <div id="screen-stats" class="screen">
-  <div class="screen-header" style="padding-bottom:0">
-    <div class="screen-header-title">Estadísticas</div>
-  </div>
+  <div class="app pi app-flush">
+    <div class="screen-head"><div><p class="eyebrow">Tu progreso</p><h1 tabindex="-1">Datos</h1></div></div>
 
   <!-- Internal tabs -->
   <div class="stats-tabs" style="flex-shrink:0">
     <div class="stats-tab active" id="stab-habits" onclick="switchStatsTab('habits')">Hábitos</div>
-    <div class="stats-tab" id="stab-workouts" onclick="switchStatsTab('workouts')">Workouts</div>
+    <div class="stats-tab" id="stab-workouts" onclick="switchStatsTab('workouts')">Entrenos</div>
     <div class="stats-tab" id="stab-calendar" onclick="switchStatsTab('calendar')">Calendario</div>
     <div class="stats-tab" id="stab-progress" onclick="switchStatsTab('progress')">Progreso</div>
     <div class="stats-tab" id="stab-badges" onclick="switchStatsTab('badges')">Insignias</div>
@@ -2128,12 +2133,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
     </div>
 
   </div><!-- stats-scroll -->
-
-  <div class="bottom-nav">
-    <button class="nav-item" id="navS-home" onclick="navTo('home')"><div class="nav-icon"></div><div class="nav-lbl">Inicio</div></button>
-    <button class="nav-item active" id="navS-stats" onclick="navTo('stats')"><div class="nav-icon"></div><div class="nav-lbl">Stats</div></button>
-    <button class="nav-item" id="navS-profile" onclick="navTo('profile')"><div class="nav-icon"></div><div class="nav-lbl">Perfil</div></button>
-  </div>
+  </div><!-- app -->
 </div>
 
 
@@ -3124,6 +3124,8 @@ function bmiCategory(bmi){
 function renderProfile(){
   if(!profile) return;
   document.getElementById('prof-name').textContent = profile.name||'';
+  var pav=document.getElementById('prof-avatar');
+  if(pav){ var pp=(profile.name||'').trim().split(/\s+/); pav.textContent=(((pp[0]||'')[0]||'')+((pp[1]||'')[0]||'')||(pp[0]||'·').slice(0,2)).toUpperCase(); }
   var d = profile.joinDate ? new Date(profile.joinDate) : null;
   document.getElementById('prof-since').textContent = (d && !isNaN(d.getTime())) ? ('Desde el '+d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear()) : '';
   document.getElementById('prof-tier').textContent = profile.level==='beginner' ? ' Principiante' : ' Intermedio';
@@ -3141,7 +3143,7 @@ function renderProfile(){
 
   var bmiEl = document.getElementById('prof-bmi');
   var bmiCatEl = document.getElementById('prof-bmi-cat');
-  if(bmiEl){ bmiEl.textContent = currentBMI!=null ? currentBMI.toFixed(1) : '—'; bmiEl.style.color = cat.color; }
+  if(bmiEl){ bmiEl.textContent = currentBMI!=null ? currentBMI.toFixed(1) : '—'; bmiEl.style.color = 'var(--text-secondary)'; }
   if(bmiCatEl){ bmiCatEl.textContent = cat.label; bmiCatEl.style.color = cat.color; }
   var bmiGoalEl = document.getElementById('prof-bmi-goal');
   if(bmiGoalEl) bmiGoalEl.textContent = goalBMI!=null ? goalBMI.toFixed(1) : '—';
@@ -5901,97 +5903,79 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
 </script>
 <!-- ══════════════════════════════════════════════════════ PROFILE -->
 <div id="screen-profile" class="screen">
-  <div class="screen-header">
-    <div class="screen-header-title">Perfil</div>
-    <div class="screen-header-sub">Tu información y configuración</div>
-  </div>
-  <div class="prof-scroll">
-    <div class="prof-header">
-      <div class="prof-avatar"></div>
-      <div>
-        <div class="prof-name" id="prof-name">—</div>
-        <div class="prof-since" id="prof-since">Miembro desde hoy</div>
-        <div class="prof-tier tier-beginner" id="prof-tier"> Principiante</div>
+  <div class="app pi">
+    <div class="screen-head">
+      <div><p class="eyebrow">Tu cuenta</p><h1 tabindex="-1">Perfil</h1></div>
+    </div>
+
+    <div class="profile-identity">
+      <div class="avatar lg" id="prof-avatar"></div>
+      <div class="profile-identity-main">
+        <h2 id="prof-name">—</h2>
+        <p class="eyebrow" id="prof-since">—</p>
+        <span class="tag neutral" id="prof-tier">Intermedio</span>
       </div>
     </div>
-    <div class="prof-section">
-      <div class="prof-section-title">Datos físicos</div>
-      <div class="prof-row"><span class="prof-row-label">Peso inicial</span><span class="prof-row-val" id="prof-start-weight">—</span></div>
-      <div class="prof-row"><span class="prof-row-label">Peso actual</span><span class="prof-row-val" id="prof-current-weight">—</span></div>
-      <div class="prof-row"><span class="prof-row-label">Peso objetivo</span><span class="prof-row-val" id="prof-goal-weight">—</span></div>
-    </div>
-    <div class="prof-section">
-      <div class="prof-section-title">Indicadores de salud</div>
-      <div class="prof-row"><span class="prof-row-label">IMC actual</span><span class="prof-row-val" id="prof-bmi">—</span></div>
-      <div class="prof-row"><span class="prof-row-label">Categoría IMC</span><span class="prof-row-val" id="prof-bmi-cat">—</span></div>
-      <div class="prof-row"><span class="prof-row-label">IMC objetivo</span><span class="prof-row-val" id="prof-bmi-goal">—</span></div>
-      <div class="prof-row"><span class="prof-row-label">Para llegar al objetivo</span><span class="prof-row-val" id="prof-to-goal">—</span></div>
-    </div>
-    <div class="prof-section">
-      <div class="prof-section-title"> Plan semanal de entreno</div>
-      <div style="padding-bottom:16px">
-        <div style="font-size:13px;color:var(--text2);margin-bottom:10px">¿Qué días entrenas normalmente?</div>
-        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:12px">
-          <div class="wday-btn" id="prof-wday-0" onclick="toggleProfWday(0)">Dom</div>
-          <div class="wday-btn" id="prof-wday-1" onclick="toggleProfWday(1)">Lun</div>
-          <div class="wday-btn" id="prof-wday-2" onclick="toggleProfWday(2)">Mar</div>
-          <div class="wday-btn" id="prof-wday-3" onclick="toggleProfWday(3)">Mié</div>
-          <div class="wday-btn" id="prof-wday-4" onclick="toggleProfWday(4)">Jue</div>
-          <div class="wday-btn" id="prof-wday-5" onclick="toggleProfWday(5)">Vie</div>
-          <div class="wday-btn" id="prof-wday-6" onclick="toggleProfWday(6)">Sáb</div>
-        </div>
-        <button class="btn btn-secondary" style="width:100%;padding:12px" onclick="saveProfWorkoutDays()">Guardar días</button>
+
+    <div class="section">
+      <div class="section-head"><h2>Datos físicos</h2><button class="text-btn" onclick="showWeightModal()">Registrar peso</button></div>
+      <div class="panel">
+        <div class="detail-row"><span class="secondary">Peso inicial</span><span class="caption" id="prof-start-weight">—</span></div>
+        <div class="detail-row"><span class="secondary">Peso actual</span><span class="caption" id="prof-current-weight">—</span></div>
+        <div class="detail-row"><span class="secondary">Peso objetivo</span><span class="caption" id="prof-goal-weight">—</span></div>
+        <div class="detail-row"><span class="secondary">IMC actual (informativo)</span><span class="caption" id="prof-bmi">—</span></div>
       </div>
-      <div class="prof-section-title"> Datos & Backup</div>
-      <div style="padding-bottom:16px;display:flex;flex-direction:column;gap:10px">
-        <button class="btn btn-secondary" style="width:100%;padding:14px;display:flex;align-items:center;justify-content:center;gap:8px" onclick="exportData()">
-          <span style="font-size:18px"></span>
-          <div style="text-align:left">
-            <div style="font-weight:700;font-size:14px">Exportar mis datos</div>
-            <div style="font-size:11px;color:var(--text3);margin-top:1px">Descarga un backup de todo tu historial</div>
-          </div>
-        </button>
-        <button class="btn btn-secondary" style="width:100%;padding:14px;display:flex;align-items:center;justify-content:center;gap:8px" onclick="document.getElementById('import-file-input').click()">
-          <span style="font-size:18px"></span>
-          <div style="text-align:left">
-            <div style="font-weight:700;font-size:14px">Importar / Restaurar</div>
-            <div style="font-size:11px;color:var(--text3);margin-top:1px">Restaura desde un backup anterior</div>
-          </div>
-        </button>
-        <input type="file" id="import-file-input" accept=".json" style="display:none" onchange="importData(event)">
-        <div style="font-size:11px;color:var(--text3);text-align:center;line-height:1.5;padding:0 4px">
-          El backup incluye todo tu historial, sesiones, pesos y configuración.<br>
-          Úsalo para transferir datos entre dispositivos.
-        </div>
-      </div>
-      <div class="prof-section-title"> Configuración API</div>
-      <div style="font-size:13px;color:var(--text2);margin-bottom:10px;line-height:1.5">Clave API de Anthropic (Claude) — necesaria para generar workouts con IA.</div>
-      <input type="password" class="prof-apikey-input" id="prof-apikey-input" placeholder="sk-ant-..." oninput="saveApiKey()">
-      <button class="btn btn-ghost btn-sm" style="margin-top:8px;width:100%" onclick="testApiKey()">Verificar clave API</button>
-      <div class="prof-section-title" style="margin-top:18px"> Actualizaciones</div>
-      <div style="font-size:13px;color:var(--text2);margin-bottom:10px;line-height:1.5">
-        Versión instalada: <strong id="app-version">—</strong>
-      </div>
-      <button class="btn btn-secondary" style="width:100%;padding:14px;display:flex;align-items:center;justify-content:center;gap:8px" onclick="checkForUpdate()">
-        <span style="font-size:18px"></span>
-        <div style="text-align:left">
-          <div style="font-weight:700;font-size:14px">Buscar actualizaciones</div>
-          <div style="font-size:11px;color:var(--text3);margin-top:1px">Descarga e instala la última versión</div>
-        </div>
-      </button>
-      <div class="prof-section-title" style="margin-top:18px">Notificaciones</div>
-      <div id="notif-area" style="font-size:13px;color:var(--text2)"></div>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">El IMC es un dato de contexto, no una meta ni una indicación clínica.</p>
     </div>
-    <div class="prof-section" style="display:flex;flex-direction:column;gap:10px">
-      <button class="btn btn-ghost btn-lg" onclick="showWeightModal()"> Registrar peso hoy</button>
-      <button class="btn btn-danger btn-lg" onclick="resetApp()"> Reiniciar aplicación</button>
-      <button class="btn btn-ghost btn-lg" style="border-color:var(--amber);color:var(--amber)" onclick="showDevPanel()"> Borrar datos de prueba</button>
+
+    <div class="section">
+      <div class="section-head"><h2>Plan semanal</h2></div>
+      <p class="caption" style="margin-bottom:12px">¿Qué días entrenas normalmente?</p>
+      <div class="choice-grid choice-grid-7">
+        <button class="choice" id="prof-wday-0" onclick="toggleProfWday(0)">Dom</button>
+        <button class="choice" id="prof-wday-1" onclick="toggleProfWday(1)">Lun</button>
+        <button class="choice" id="prof-wday-2" onclick="toggleProfWday(2)">Mar</button>
+        <button class="choice" id="prof-wday-3" onclick="toggleProfWday(3)">Mié</button>
+        <button class="choice" id="prof-wday-4" onclick="toggleProfWday(4)">Jue</button>
+        <button class="choice" id="prof-wday-5" onclick="toggleProfWday(5)">Vie</button>
+        <button class="choice" id="prof-wday-6" onclick="toggleProfWday(6)">Sáb</button>
+      </div>
+      <button class="btn btn-secondary btn-block" style="margin-top:12px" onclick="saveProfWorkoutDays()">Guardar días</button>
     </div>
-  </div>
-  <div class="bottom-nav">
-    <button class="nav-item" id="navP-home" onclick="navTo('home')"><div class="nav-icon"></div><div class="nav-lbl">Inicio</div></button>
-    <button class="nav-item" id="navP-stats" onclick="navTo('stats')"><div class="nav-icon"></div><div class="nav-lbl">Stats</div></button>
-    <button class="nav-item active" id="navP-profile" onclick="navTo('profile')"><div class="nav-icon"></div><div class="nav-lbl">Perfil</div></button>
+
+    <div class="section">
+      <div class="section-head"><h2>Clave API de Anthropic</h2></div>
+      <p class="caption" style="margin-bottom:10px">Necesaria para generar entrenamientos con IA. Se guarda cifrada en tu dispositivo; nunca en texto plano.</p>
+      <div class="field"><label>Clave (sk-ant-…)</label><input type="password" class="input" id="prof-apikey-input" placeholder="sk-ant-..." oninput="saveApiKey()" autocomplete="off"></div>
+      <button class="btn btn-secondary btn-block" onclick="testApiKey()">Verificar clave API</button>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><h2>Datos y copia de seguridad</h2></div>
+      <div class="list">
+        <button class="list-row" onclick="exportData()"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg></span><span class="row-main"><span class="row-title">Exportar mis datos</span><span class="row-sub">Descarga una copia de todo tu historial</span></span><span class="row-end"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chevron"/></svg></span></button>
+        <button class="list-row" onclick="document.getElementById('import-file-input').click()"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-shield"/></svg></span><span class="row-main"><span class="row-title">Importar / Restaurar</span><span class="row-sub">Restaura desde una copia anterior</span></span><span class="row-end"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chevron"/></svg></span></button>
+      </div>
+      <input type="file" id="import-file-input" accept=".json" style="display:none" onchange="importData(event)">
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">La copia incluye tu historial, sesiones, pesos y configuración. Úsala para transferir datos entre dispositivos.</p>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><h2>Actualizaciones</h2></div>
+      <div class="detail-row"><span class="secondary">Versión instalada</span><span class="caption" id="app-version">—</span></div>
+      <button class="btn btn-secondary btn-block" style="margin-top:10px" onclick="checkForUpdate()">Buscar actualizaciones</button>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><h2>Notificaciones</h2></div>
+      <div id="notif-area" class="caption"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><h2>Administración</h2></div>
+      <button class="btn btn-ghost btn-block" onclick="showDevPanel()">Borrar datos de prueba</button>
+      <button class="btn btn-ghost btn-block" style="margin-top:8px;color:var(--error)" onclick="resetApp()">Reiniciar aplicación</button>
+    </div>
   </div>
 </div>
 <!-- ══════════════════════════════════════════════════════ WORKOUT PICKER -->
