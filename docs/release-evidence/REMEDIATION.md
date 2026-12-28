@@ -44,21 +44,20 @@ cd android && ./gradlew assembleDebug
 | 6 | Encrypted, complete export + recovery (legacy + canonical) | **Fixed** | Export bundles legacy `fc_*` **and** the canonical snapshot (secrets redacted), encrypted with a user passphrase via PBKDF2-SHA256(210k)→AES-256-GCM. Recovery decrypts, rebuilds both stores (canonical re-encrypted on-device), never wipes or re-injects the API key. e2e: key redacted + absent from ciphertext, round-trip restore, wrong passphrase rejected. |
 | 7 | Confirmed document observations into Health/charts/AI | **Fixed** | Confirmed weight observations merge into the composition chart as dated points; `_confirmedObservationsSummary()` exposes user-confirmed values (never raw document text) for AI context. |
 | 8 | Explicit consent before sending documents to Anthropic | **Fixed** | `docsExtract()` renders a per-send consent panel naming the file and that its contents leave the device; only an explicit confirm proceeds (`docsDoExtract`). No implicit/remembered consent. |
-| 9 | Exercise visuals offline + accuracy/licensing | **Partial — owner-gated** | Player degrades gracefully offline (image `onerror` → glyph fallback; no broken images). Assets are currently third-party remote GIFs (`raw.githubusercontent.com/hasaneyldrm/exercises-dataset`) whose **license is unverified**; bundling them offline would embed unlicensed content, so it is deferred to an owner decision (license the set, replace with licensed/self-authored assets, or keep remote + fallback). Mapping accuracy also needs owner review (some duplicate/approximate mappings). |
+| 9 | Exercise visuals offline + accuracy/licensing | **Resolved per owner decision** | Owner chose **keep remote + offline fallback**. Player degrades gracefully offline (image `onerror` → glyph fallback; images start hidden until load, so no broken-image flash). Assets remain third-party remote GIFs (`raw.githubusercontent.com/hasaneyldrm/exercises-dataset`); bundling unlicensed content was explicitly avoided. License verification / accuracy review of the dataset is deferred by owner decision. |
 | 10 | Date-based chart spacing + configurable episode duration | **Fixed** | Weight chart X axis is proportional to real elapsed time between measurements. GLP-1 episode duration is editable after creation and can be cleared. Screenshot `g5-screens/4-health.png`. |
 | 11 | Manifest personal identifiers + old theme colors | **Fixed** | `manifest.json` description de-personalised; `theme_color`/`background_color` → `#141917`; duplicate `<meta theme-color>` updated. (The `io.github.gilberthcl.fitcoach` appId is the stable publishing namespace, not a personal identifier, and is retained.) |
 | 12 | Accessible zoom + responsive layouts | **Fixed** | Removed `user-scalable=no` (pinch-zoom restored). e2e asserts zero horizontal overflow @360/768/1280px across Home/Stats/Profile. |
-| 13 | Android backup exclusions + production signing | **Partial — owner-gated** | `allowBackup=false` + `fullBackupContent`/`dataExtractionRules` exclude all app-private domains from cloud backup and device transfer. **Production signing is owner-gated**: a release keystore requires owner custody; the submitted APK is debug-signed and not production-ready. |
+| 13 | Android backup exclusions + production signing | **Backup fixed; signing deferred per owner** | `allowBackup=false` + `fullBackupContent`/`dataExtractionRules` exclude all app-private domains from cloud backup and device transfer (verified in the packaged `AndroidManifest`). Owner chose to **stay debug-signed** for now; production signing (release keystore under owner custody) is deferred. |
 | 14 | Synthetic-only data in screenshots + fixtures | **Fixed** | All 11 committed screenshots regenerated with a synthetic identity ("Alex Rivera"); removed the last real-name literal from AI prompt examples. Fixtures/tests use synthetic identities and obvious placeholder keys (`sk-ant-…EXAMPLE`); no real name, PIN, API key or medical data in committed artifacts. |
 
-## Owner-gated items (need your decision)
+## Owner decisions (recorded)
 
-- **#13 Production signing.** I cannot generate or hold a release keystore — that needs
-  your custody. The APK here is debug-signed and must not ship to production.
-- **#9 Exercise media licensing + offline bundling.** The current GIFs are third-party
-  with unverified license; I won't bundle unlicensed assets. Options: (a) verify/clear the
-  dataset license and bundle it offline, (b) swap to a licensed or self-authored asset set,
-  or (c) keep remote loading with the offline glyph fallback.
+- **#13 Production signing — stay debug-signed.** The submitted APK is debug-signed and
+  must not ship to production; a release keystore (owner custody) is deferred to a later
+  release step.
+- **#9 Exercise media — keep remote + offline fallback.** No unlicensed assets are bundled;
+  the app shows a glyph fallback offline. Dataset license/accuracy review is deferred.
 
 ## Not a release sign-off
 
