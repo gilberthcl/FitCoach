@@ -335,6 +335,44 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 10: F5 — no API key never dead-ends; safe offline session WITH cardio (2.1) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
+      name: 'Sam Doe', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 30
+    })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // the engine is the single source of truth and must be reachable offline
+      const t = window.fc2 && fc2.lib && fc2.lib.training;
+      const req = t.session.makeRequest({ mode: 'calisthenics', instances: [], timeBudgetMin: 30, dateLocal: '2026-12-28' });
+      const out = t.planner.planSession(req, null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      // drive the real no-key generator; it must NOT show the API-key modal and must
+      // populate an offline workout bundle instead
+      await window.generateWorkouts({ dateKey: '2026-12-28' });
+      const bundle = window.load ? window.load('today_workouts', null) : null;
+      const modal = document.getElementById('api-key-modal');
+      const modalVisible = !!(modal && getComputedStyle(modal).display !== 'none' && modal.offsetParent !== null);
+      return {
+        provenance: out.provenance,
+        hasCardioBlock: t.session.hasCardioWorkBlock(out.plan),
+        adapterCardio: wo.cardio.length,
+        offlineBundle: !!(bundle && bundle.offline && bundle.workouts && bundle.workouts.length),
+        bundleHasCardio: !!(bundle && bundle.workouts && bundle.workouts[0] && bundle.workouts[0].cardio && bundle.workouts[0].cardio.length),
+        modalVisible,
+      };
+    });
+    check('F5: offline planner is reachable with no API key (deterministic local plan)', r.provenance === 'local');
+    check('§14: every offline training plan carries a cardio work block', r.hasCardioBlock && r.adapterCardio >= 1);
+    check('F5: no-key generateWorkouts produces an offline session (no dead-end)', r.offlineBundle, 'bundle=' + r.offlineBundle);
+    check('F5: no-key generateWorkouts does NOT block on the API-key modal', r.modalVisible === false);
+    check('§14: the rendered offline session includes cardio', r.bundleHasCardio);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

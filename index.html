@@ -3533,11 +3533,80 @@ function setPickerPref(key, val){
   }
 }
 
+// ─── 2.1 engine bridge ───────────────────────────────────────────────────────
+// The validated planner (fc2.lib.training.planner) is the single source of truth for
+// session structure. These helpers let the EXISTING player render an engine plan and
+// guarantee generation never dead-ends without an API key / connection (fixes F5).
+function _trainingLib(){ return (window.fc2 && fc2.lib && fc2.lib.training) || null; }
+
+function buildSessionRequestFromProfile(opts){
+  opts = opts || {};
+  var t = _trainingLib(); if(!t || !t.session) return null;
+  var mode = opts.mode || load('train_mode','calisthenics');
+  var timeBudget = _num(profile.minutesPerSession) || 30;
+  var locationId = opts.locationId || load('train_location', null);
+  var instances = [];
+  try { instances = t.inventory.readInstances(fc2.repo, locationId ? {locationId:locationId} : {}) || []; } catch(e){ instances = []; }
+  // NOTE: confirmed medical restrictions are surfaced to the AI as context only. The
+  // offline engine accepts solely STRUCTURED excludes — we never auto-translate free
+  // text into exercise bans, so none are passed here; the offline pool is low-impact.
+  return t.session.makeRequest({
+    mode: mode, locationId: locationId, instances: instances,
+    timeBudgetMin: timeBudget, readiness: opts.readiness || null,
+    restDay: !!opts.restDay, dateLocal: todayDateKey(),
+  });
+}
+
+function planToLegacyWorkout(plan){
+  var t = _trainingLib(); var cat = t && t.catalog;
+  function label(id){ var e=cat&&cat.getExercise&&cat.getExercise(id); return (e&&e.labels&&(e.labels.es||e.labels.en))||id; }
+  function repsOf(b){ return typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||10; }
+  var warm=[], main=[], cardio=[], cool=[];
+  (plan.blocks||[]).forEach(function(b){
+    var nm=label(b.exerciseId);
+    if(b.phase==='warmup') warm.push({name:nm, duration:b.durationSec||40, description:''});
+    else if(b.phase==='cooldown') cool.push({name:nm, duration:b.durationSec||40, description:''});
+    else if(b.type==='cardio' || (b.durationSec && !b.sets)) cardio.push({name:nm, duration:b.durationSec||300, description:'Cardio de ritmo cómodo: intensidad conversacional, sin ir al límite.'});
+    else main.push({name:nm, sets:b.sets||3, reps:repsOf(b), restSeconds:b.restSec||45, tip:'', modification:''});
+  });
+  var titleByMode={calisthenics:'Sesión en casa', gym:'Sesión de gimnasio', mixed:'Sesión mixta'};
+  var isRest = plan.type==='rest';
+  // When no reviewed strength content is available yet (all catalog exercises stay
+  // "pending" until licensed/reviewed media is added), the safe local session is a
+  // mobility + gentle-cardio baseline. Say so plainly instead of pretending.
+  var baselineOnly = !isRest && main.length===0;
+  var desc = isRest ? (plan.note||'El descanso es parte del progreso.')
+    : baselineOnly ? 'Sesión base segura: movilidad y cardio de ritmo cómodo. La biblioteca de fuerza se activa cuando se añada contenido revisado.'
+    : 'Sesión segura con calentamiento, trabajo, cardio de ritmo cómodo y enfriamiento.';
+  return {
+    title: isRest ? 'Día de descanso' : (titleByMode[plan.mode]||'Sesión de entrenamiento'),
+    description: desc,
+    focusArea:'Full Body', estimatedKcal:0,
+    warmup:warm, exercises:main, cardio:cardio, cooldown:cool,
+    coachNote: plan.note||'', _source:'offline-engine', _plan:plan, isRest:isRest, _baselineOnly:baselineOnly,
+  };
+}
+
+async function generateOfflineWorkout(opts){
+  var t=_trainingLib();
+  if(!t || !t.planner){ showToast('Motor de entrenamiento no disponible.'); return null; }
+  var req=buildSessionRequestFromProfile(opts);
+  if(!req){ showToast('No se pudo preparar la sesión.'); return null; }
+  try { var out=t.planner.planSession(req, null); return planToLegacyWorkout(out.plan); }
+  catch(e){ console.error('offline plan error', e); showToast('No se pudo generar la sesión local.'); return null; }
+}
+
 async function generateWorkouts(dayData){
   // If called without wizard data, use last stored log or empty
   if(!dayData){ var k=todayDateKey(); dayData=load('daylog_'+k,{dateKey:k,skipped:true,hardcoded_kcal_in:0,hardcoded_kcal_out:0,habit_flags:[]}); }
   if(!profile.apiKey){
-    showApiKeyModal();
+    // F5: no API key is NOT a dead end — generate a safe offline session locally.
+    showGenOverlay('Generando sin conexión...','Sin clave de API: creo una sesión segura con el motor local (con cardio incluido). Añade tu clave en Ajustes para variantes con IA.');
+    var woOff = await generateOfflineWorkout({ restDay: !!(dayData&&dayData.restDay) });
+    hideGenOverlay();
+    if(!woOff) return;
+    store('today_workouts', { workouts:[woOff], generatedAt:new Date().toISOString(), offline:true });
+    showPicker([woOff]);
     return;
   }
 
@@ -3683,7 +3752,10 @@ async function generateWorkouts(dayData){
     if(!res.ok){
       var err = await res.json().catch(function(){return{};});
       hideGenOverlay();
-      showToast('Error API: '+(err.error&&err.error.message||res.status));
+      // Don't dead-end on an API error — offer a safe offline session.
+      var woErr = await generateOfflineWorkout({});
+      if(woErr){ store('today_workouts',{workouts:[woErr],generatedAt:new Date().toISOString(),offline:true}); showToast('API no disponible ('+(err.error&&err.error.message||res.status)+'). Sesión local generada.'); showPicker([woErr]); }
+      else showToast('Error API: '+(err.error&&err.error.message||res.status));
       return;
     }
 
@@ -3709,8 +3781,11 @@ async function generateWorkouts(dayData){
 
   } catch(e) {
     hideGenOverlay();
-    showToast('Error: '+e.message);
     console.error('Generation error:', e);
+    // Offline / network / parse failure must never block training.
+    var woCatch = await generateOfflineWorkout({});
+    if(woCatch){ store('today_workouts',{workouts:[woCatch],generatedAt:new Date().toISOString(),offline:true}); showToast('Sin conexión con la IA: sesión local generada.'); showPicker([woCatch]); }
+    else showToast('Error: '+e.message);
   }
 }
 
@@ -3921,6 +3996,19 @@ function buildPlayerSteps(wo){
     }
   });
 
+  // CARDIO (steady-state timed work; present in every training session — §14).
+  // Rendered as timed steps between the strength work and the cooldown stretches.
+  if(wo.cardio && wo.cardio.length){
+    (wo.cardio||[]).forEach(function(ex, i){
+      steps.push({
+        type:'timed', phase:'cardio',
+        name: ex.name, description: ex.description||'',
+        duration: ex.duration||300,
+        restAfter: i < wo.cardio.length-1 ? 10 : 0,
+      });
+    });
+  }
+
   // COOLDOWN
   if(wo.cooldown && wo.cooldown.length){
     (wo.cooldown||[]).forEach(function(ex, i){
@@ -4011,13 +4099,13 @@ function runTimedStep(step){
   updateExVisual(step);
   showPlayerBody();
 
-  var phase = {warmup:'Calentamiento', cooldown:'Enfriamiento', main:'Principal'}[step.phase]||'';
-  var badgeCls = {warmup:'badge-warm',cooldown:'badge-cool',main:'badge-main'}[step.phase]||'badge-main';
+  var phase = {warmup:'Calentamiento', cooldown:'Enfriamiento', main:'Principal', cardio:'Cardio'}[step.phase]||'';
+  var badgeCls = {warmup:'badge-warm',cooldown:'badge-cool',main:'badge-main',cardio:'badge-main'}[step.phase]||'badge-main';
   document.getElementById('ex-phase-badge').textContent = phase;
   document.getElementById('ex-phase-badge').className = 'ex-phase-badge '+badgeCls;
   document.getElementById('ex-name-big').textContent = step.name;
   document.getElementById('ex-name-sub').textContent = step.description||'';
-  document.getElementById('timer-context').textContent = step.phase==='warmup' ? 'CALENTAMIENTO' : step.phase==='cooldown' ? 'ENFRIAMIENTO' : 'EN PROGRESO';
+  document.getElementById('timer-context').textContent = step.phase==='warmup' ? 'CALENTAMIENTO' : step.phase==='cooldown' ? 'ENFRIAMIENTO' : step.phase==='cardio' ? 'CARDIO' : 'EN PROGRESO';
   document.getElementById('timer-series-info').textContent = phase;
   document.getElementById('reps-display').style.display='none';
   document.getElementById('series-dots').innerHTML='';
