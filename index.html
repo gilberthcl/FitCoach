@@ -4266,22 +4266,22 @@ function buildWizardSummaryHTML(d){
   var bkTxt = {no:'No desayuné',light:'Algo ligero',yes:'Sí desayuné'}[d.breakfast]||(d.breakfast||'—');
   if(d.breakfast_desc) bkTxt += ' — '+d.breakfast_desc;
   if(d.had_bread) bkTxt += ' · Pan';
-  var bkCls = d.had_bread?'bad':d.breakfast==='no'?'good':'neutral';
+  var bkCls = 'neutral';
 
   // Water
   var water = d.water_glasses||0;
-  var waterCls = water>=4?'good':water>=2?'warn':'bad';
+  var waterCls = water>=4?'good':'neutral';
   var waterTxt = water+' botellas 600ml ('+(water*600)+'ml)';
 
   // OJ
   var oj = d.oj_glasses||0;
-  var ojCls = oj===0?'good':oj===1?'warn':'bad';
+  var ojCls = 'neutral';
   var ojTxt = oj===0?'No tomé':oj+' vaso'+(oj>1?'s':'');
 
   // Jet
   var jetL = d.jet_large||0, jetS = d.jet_small||0, jetT = jetL+jetS;
   var jetTxt = jetT===0?'No tomé':(jetL?jetL+' grande(s)':'')+( jetS?' '+(jetS)+' pequeño(s)':'');
-  var jetCls = jetT===0?'good':jetT<=1?'warn':'bad';
+  var jetCls = 'neutral';
 
   // Coke
   var coke = d.coke_zero||0;
@@ -4295,23 +4295,23 @@ function buildWizardSummaryHTML(d){
     : d.dinner==='light' ? 'Algo ligero'+(d.dinner_desc?' — '+d.dinner_desc:'')+dinVolStr
     : d.dinner==='full'  ? 'Cené: '+(d.dinner_desc||'?')+dinVolStr
     : (d.dinner||'—');
-  var dinCls = d.dinner==='no'?'good':d.dinner==='light'?'warn':'bad';
+  var dinCls = 'neutral';
 
   // Night snacking
   var snackTxt = {no:'No piqué',little:'Un poco',lot:'Bastante'}[d.night_snack]||(d.night_snack||'—');
-  var snackCls = {no:'good',little:'warn',lot:'bad'}[d.night_snack]||'neutral';
+  var snackCls = 'neutral';
 
   // Rice
-  var riceTxt = {no:'No, me controlé',moderate:'Un poco',yes:'Bastante arroz'}[d.excess_carbs]||(d.excess_carbs||'—');
-  var riceCls = {no:'good',moderate:'warn',yes:'bad'}[d.excess_carbs]||'neutral';
+  var riceTxt = {no:'No',moderate:'Un poco',yes:'Bastante arroz'}[d.excess_carbs]||(d.excess_carbs||'—');
+  var riceCls = 'neutral';
 
   // Ate out
   var outTxt = d.ate_out==='yes'?(d.ate_out_desc||'Sí comí fuera'):'No comí fuera';
-  var outCls = d.ate_out==='yes'?'bad':'good';
+  var outCls = 'neutral';
 
   // Walk yesterday
   var walkTxt = d.walk_yday==='yes'?((d.walk_duration||'?')+' min · '+(d.walk_type||'caminata')):'No caminé';
-  var walkCls = d.walk_yday==='yes'?(d.walk_duration>=45?'good':'warn'):'bad';
+  var walkCls = d.walk_yday==='yes'?'good':'neutral';
 
   // Walk today
   var walkTodayTxt = d.walk_today==='yes'?((d.walk_today_duration||'?')+' min'):'Aún no';
@@ -4327,27 +4327,21 @@ function buildWizardSummaryHTML(d){
 
   var html = '';
 
-  // Kcal preview card
-  html += '<div class="wsumm-hardcoded">'
-    +'<div style="text-align:center"><div class="wsumm-kcal-in">'+kcalIn+'</div><div class="wsumm-kcal-lbl">kcal estimadas IN</div></div>'
-    +'<div style="font-size:26px;color:var(--text3)">vs</div>'
-    +'<div style="text-align:center"><div class="wsumm-kcal-out">'+kcalOut+'</div><div class="wsumm-kcal-lbl">kcal quemadas</div></div>'
-    +'</div>';
-
-  html += '<div class="wsumm-note"> Claude calculará las calorías de tus comidas y generará 3 workouts personalizados basados en estos datos.</div>';
+  // Supportive context note — no calorie "IN vs burned" scoreboard. Food is never
+  // framed as something to earn or burn off (see audit finding #4).
+  html += '<div class="wsumm-note">Esto es solo un registro de tu día, sin juicio. Claude lo usará como contexto para proponerte 3 entrenamientos adaptados a tu tolerancia y descanso.</div>';
 
   // Today section
   html += '<div class="wsumm-section"><div class="wsumm-section-title"> Hoy</div>';
   html += row('Calidad del sueño', sleepTxt, sleepCls);
   if(d.cheat_day==='yes'){
-    var cheatCls = d.cheat_intensity==='wild'?'bad':d.cheat_intensity==='moderate'?'warn':'neutral';
-    var cheatTxt = {mild:'Leve',moderate:'Moderado',wild:'Extremo'}[d.cheat_intensity]||'Sí';
+    var cheatTxt = {mild:'Un poco',moderate:'Bastante',wild:'Todo el día'}[d.cheat_intensity]||'Sí';
     if(d.cheat_desc) cheatTxt += ' — '+d.cheat_desc.slice(0,60);
-    html += row(' Cheat day ayer', cheatTxt, cheatCls);
+    html += row('Comida fuera del plan', cheatTxt, 'neutral');
   }
   html += row('Desayuno', bkTxt, bkCls);
   var lunchLabels = {skip:'No almorcé',light:'Ligero (~600 kcal)',normal:'Normal (~950 kcal)',heavy:'Abundante (~1300 kcal)'};
-  html += row('Almuerzo de ayer', lunchLabels[d.lunch]||'Normal (~950 kcal)', d.lunch==='skip'?'good':d.lunch==='heavy'?'warn':'neutral');
+  html += row('Almuerzo de ayer', lunchLabels[d.lunch]||'Normal (~950 kcal)', 'neutral');
   html += row('Caminata de hoy', walkTodayTxt, walkTodayCls);
   html += row('Cómo me siento', feelTxt, feelCls);
   if(d.feeling_notes) html += row('Notas', d.feeling_notes, 'neutral');
@@ -4608,7 +4602,7 @@ function showWizStep(n){
 
   // Update header
   var titles={
-    0:'¿Fue ayer día de cheat?','SL':'Sueño & Estado de ánimo','B':'Desayuno & Almuerzo','W':'Caminatas','DR':'Agua & Bebidas','DN':'Cena, Snacks & Comida fuera','12s':'Otros snacks',2:'Desayuno de hoy','2b':'Almuerzo de ayer',3:'¿Caminaste ayer?',
+    0:'¿Comiste fuera de tu plan?','SL':'Sueño & Estado de ánimo','B':'Desayuno & Almuerzo','W':'Caminatas','DR':'Agua & Bebidas','DN':'Cena, Snacks & Comida fuera','12s':'Otros snacks',2:'Desayuno de hoy','2b':'Almuerzo de ayer',3:'¿Caminaste ayer?',
     4:'Agua de ayer',5:'Jugos de ayer',6:'Energéticas de ayer',
     7:'Cena de ayer',8:'¿Picaste de noche?',9:'Carbohidratos',
     10:'¿Comiste fuera?',11:'¿Caminaste hoy?',12:'¿Cómo te sientes?',13:'¿Cómo te sientes?'
