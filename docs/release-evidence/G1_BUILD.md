@@ -20,6 +20,7 @@ SHA-256 (rebuild 2026-12-27, con módulos G2–G4): `9afd139e9af97194de6ec168ebc
 SHA-256 (rebuild 2026-12-27, con cutover de seguridad pass 1+2): `827616044084166e6f9a25bcf8b52db0cf20f24f1374b998621c4342bb4a58a6`
 SHA-256 (rebuild 2026-12-27, con cutover de clave segura + consentimiento): `a8707f476fba53aa4e3bbfeda210748e3390fcd7aedb733fa2c8135951255921`
 SHA-256 (rebuild 2026-12-27, Tier-3 limpio + panel GLP-1/ingesta + scrub de salida IA): `da5a25f7bfadc21fa96f65fadd8c669ec52441f28db287ebc60dcaa22cd19ea1` — apksigner verify OK (v1/v2); `versionName 2.0.0` / `versionCode 20000`; plugin SecureKey presente. **Debug-signed, NO apto para producción.**
+SHA-256 (rebuild 2026-12-28, **rediseño visual G5 — contrato GPT/ChatGPT**): `c2e8e7e794b5457ab0b1ea9b99afe3b2b758acd51de7042371270c60892d22b9` — apksigner verify exit 0 (v1/v2); `versionName 2.0.0` / `versionCode 20000`; `assets/public/index.html` contiene los marcadores del rediseño (`pi-nav`, `screen-train`, `Entreno`, token lima `#D8EEA7`, `choice-grid-7`). **Debug-signed, NO apto para producción.**
 SHA-256 (build previo 2.0.0): `effd81a658884a8246173477701d2f0152f5265aed8bd9d999507c92ef83bbbc`
 
 **Rebuild 2026-12-27:** `apksigner verify` exit 0, **v1=true, v2=true**; los **10 módulos canónicos** (ai/ingestion/glp1/analytics/training/nutrition) están en `assets/public/src/` del APK; el **plugin `SecureKey`** (Android Keystore) está en el dex (`classes4.dex`) y registrado en `MainActivity.onCreate`. Confirma que todo el trabajo G2–G4 ensambla y firma en un APK.
@@ -52,7 +53,7 @@ Node 22 · JDK 21 · Capacitor 7.6.11 · AGP 8.7.2 · compileSdk/target 35 · mi
 
 - **Debug-signed**, no distribuible. La firma de release espera la custodia de clave del propietario (ADR-0001 §10). No se generará clave de producción sin coordinación.
 - **No ejecutado en dispositivo/emulador en este entorno** (sin AVD ni Android físico). El APK debug se entrega al propietario para sideload y verificación de arranque real (N12). Upgrade/persistencia (N15) requieren dos builds y dispositivo del propietario.
-- El shell envuelve la **app actual v1.1.0** (identidad visual vigente). El rediseño (05) y la retirada de comportamientos inseguros llegan en incrementos siguientes de G1/G4; este incremento no afirma lo contrario.
+- **Rediseño visual G5 aplicado** (rebuild 2026-12-28): el APK ya incorpora el contrato visual (tema grafito-verde plano, lima = acción, nav de 5 destinos Hoy/Entreno/Salud/Datos/Perfil, tipografía editorial). Capturas de cada pantalla en `docs/release-evidence/` para aceptación independiente por ChatGPT contra la referencia HTML. La retirada de comportamientos inseguros ya estaba en incrementos previos de G4.
 - 429 de Maven Central es dependiente del entorno; un mirror/caché interno lo evitaría en CI.
 
 ## Trazabilidad tocada
