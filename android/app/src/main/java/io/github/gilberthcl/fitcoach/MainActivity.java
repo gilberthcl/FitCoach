@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SecureKeyPlugin.class);
+        registerPlugin(FitCoachUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
