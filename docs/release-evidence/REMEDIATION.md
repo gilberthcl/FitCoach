@@ -9,11 +9,16 @@ capabilities were kept.
 | Item | Value |
 |------|-------|
 | Branch | `feature/fitcoach-2.0` |
-| Debug APK SHA-256 | `3ed0b2ac83a47102ea88f2c53e317c157eca2d04224432af8f247c0a4c174189` |
+| Source commit (APK build) | `68e28878de680e54cc0464ad170c92c4a1065311` |
+| Debug APK SHA-256 | `889190e096a534738128ae5fba74bfe4acc8107e4b8816312bdf09c1862b94ac` |
+| APK size | 4,442,542 bytes |
 | APK signature | `CN=Android Debug` (apksigner verify exit 0) — **debug only** |
 | Package / version | `io.github.gilberthcl.fitcoach` · versionName `2.0.0` · versionCode `20000` |
-| Unit tests | 75/75 (`npm test`) |
-| E2E tests | 19/19 (`npm run test:e2e`, Playwright) |
+| Unit tests | 83/83 (`npm test`) |
+| E2E / integration tests | 45/45 (`npm run test:e2e`, Playwright, against the packaged page) |
+
+> The SHA-256 and size above are for the **second-audit** APK, built from commit
+> `68e2887`. The prior first-audit APK was `3ed0b2ac…c174189`.
 
 The exact commit reference is the head of `feature/fitcoach-2.0` at submission.
 Commits after the APK build that only add files under `docs/` do not change `dist/`
@@ -26,8 +31,8 @@ repo source (as in the prior audit), not by matching the debug SHA.
 ```bash
 npm ci
 npm run build:web        # → dist/
-npm test                 # 75/75 unit
-npm run test:e2e         # 19/19 e2e (headless Chromium; needs dist/)
+npm test                 # 83/83 unit
+npm run test:e2e         # 45/45 e2e integration (headless Chromium; needs dist/)
 npx cap copy android
 cd android && ./gradlew assembleDebug
 ```
@@ -59,9 +64,41 @@ cd android && ./gradlew assembleDebug
 - **#9 Exercise media — keep remote + offline fallback.** No unlicensed assets are bundled;
   the app shows a glyph fallback offline. Dataset license/accuracy review is deferred.
 
+---
+
+# Second independent audit (ChatGPT) — functional defects
+
+The first-audit suite (75/75) passed but missed critical functional defects. This
+section addresses the 10 mandatory items. Every claim below is backed by an
+**application-integration** test (run against the actual packaged page and its live
+encrypted store, not mocks) in `tests/e2e/fitcoach.e2e.cjs`, plus module unit tests.
+
+| # | Defect | Status | Evidence |
+|---|--------|--------|----------|
+| A1 | Storage cutover incomplete — sensitive data still read/written through plaintext `localStorage` | **Fixed** | A secure in-memory cache hydrates from the AES-256-GCM canonical store at startup; `store()`/`load()`/`removeKey()` route all sensitive keys there. On first run it seeds from legacy `localStorage`, persists to the encrypted store, **then** purges the plaintext (only after a successful persist — a throw leaves the user in legacy mode, never a false cutover). Startup gates on the store opening so a returning user is never mis-detected as "not onboarded". e2e: *Cutover* (8 checks) — secure-backed, data readable via `load()`, plaintext profile/weight/key-backup purged, API key absent from canonical. |
+| A2 | `_confirmedWeightPoints()` returned fat mass / muscle mass as body weight (all share kg) | **Fixed** | Observations are classified **semantically** (`classifyMetric`: `body_weight`/`fat_mass`/`skeletal_muscle_mass`/…); the chart plots `metric==='body_weight'` only. e2e: *Metric identity* — fat/muscle excluded, only the 86 kg body-weight point plotted. Units: `classifyMetric`/`metricDimension` + "full body-composition report keeps each kg metric's identity". |
+| A3 | `_confirmedObservationsSummary()` defined but never invoked | **Fixed** | `_confirmedObservationsSummary` + `_confirmedRestrictions` + `_treatmentContext` are injected into the workout, combined and day-review prompt builders. e2e: *AI wiring* — the **real captured outbound request body** to `api.anthropic.com` contains the confirmed observation (86 kg, measured 2025-12-01), the clinical restriction, and the treatment context (semaglutida / week). |
+| A4 | Measurement metadata lost; confirmation date silently substituted for measurement date | **Fixed** | Observations preserve `measuredAt`, `method`, `sourceDocumentId`, `documentType`, metric identity, `originalUnit` and evidence (page + verbatim quote). `confirmObservations` stamps `confirmedAt` **separately** and never overwrites the measurement date; the chart uses the measurement date only and undated confirmed weights are disclosed, not misdated. e2e: *Metric identity* (measurement date used, undated excluded + counted). Units: metadata preserved / never fabricated / `confirmedAt` ≠ measurement date. |
+| A5 | On Android, Keystore failure silently fell back to the web key | **Fixed** | `openStore` returns an explicit `{recovery:true, recoveryReason}` on key-provider failure; `bootstrap.mjs` no longer catches→web-key. The app shows a recovery screen, blocks plaintext sensitive writes, and never wipes to onboarding. Unit: *key-provider failure → recovery, web key NOT touched*. e2e: *Recovery mode* — `_recoveryLocked()` true, sensitive write blocked, overlay shown, not wiped. |
+| A6 | Restore deleted data before validating / could report success after partial failure | **Fixed** | `_restoreBundle` validates every record up front; the secure path is **one atomic** `repo.commit` (all-or-nothing), deletes nothing before validation, refuses rather than partially restoring when the encrypted store is unavailable, and purges plaintext only after a successful commit. e2e: *Restore txn* — invalid bundle throws, existing record not deleted, profile not partially overwritten; plus the round-trip restore in *Recovery*. |
+| A7 | PIN had no protection against repeated wrong attempts | **Fixed** | Wrong attempts are counted; after 5 the PIN locks with escalating backoff (30 s → 15 min), persisted **encrypted** so a reload cannot reset it; a correct PIN is refused while locked. e2e: *PIN* — lockout engages, persisted `pinLockUntil` in encrypted store, correct code refused while locked. |
+| A8 | Episode timeline fabricated a 12-week target for unspecified durations and capped episodes > 12 weeks | **Fixed** | `_episodeMeter` renders: unspecified duration → **indeterminate** (no target/deadline); 1–16 weeks → exactly N segments; > 16 weeks → proportional bar; elapsed ≥ duration → "duración estimada superada" (never pinned at week 12). The GLP-1 module derives no deadline/rate from duration or goal. e2e: *Timeline* — indeterminate has no "de N", 12→12 segments, 20 proportional, week-16-of-12 flagged exceeded. |
+| A9 | Media licensing/offline + production signing unfinished | **Fixed (signing owner-custody)** | Offline: a **self-authored**, license-clean inline SVG exercise illustration + name is shown whenever the remote demo asset fails (offline or error) — always a meaningful offline visual; no third-party media bundled. Signing: `android/app/build.gradle` has a release `signingConfig` that activates only from owner-supplied `keystore.properties`/`FITCOACH_*` (git-ignored); no key/password committed; full owner instructions in `docs/RELEASE_SIGNING.md`. The owner retains custody of the release key (the agent does not generate or hold it). |
+| A10 | Need application-integration regression evidence, not mock/module-only | **Delivered** | `tests/e2e/fitcoach.e2e.cjs` = **45 checks against the live packaged page and store** (above). `npm test` = **83/83** units (ingestion metric-identity/metadata + storage-service recovery added). APK rebuilt: SHA-256 `889190e0…862b94ac`, commit `68e2887`. |
+
+## Note on APK reproducibility
+
+Debug APKs are **not** bit-for-bit reproducible (archive timestamps + the ephemeral
+debug key differ per build), so an independent `./gradlew assembleDebug` will produce
+a different SHA-256. Reproducibility here is at the **source and test** level: check
+out commit `68e2887`, run `npm test` (83/83) and `npm run test:e2e` (45/45), and
+diff the APK's `assets/public/` tree against `dist/`. The SHA-256 above identifies the
+specific artifact this report describes.
+
 ## Not a release sign-off
 
 Per your instruction, this is **not** a release-completion declaration based on unit tests.
-It reports verified changes with screenshots, e2e tests, the commit reference and APK hash
-for independent verification. Two items (#9 licensing, #13 production signing) remain open
-and owner-gated.
+It reports verified changes with application-integration tests, the commit reference and the
+APK hash for independent verification. The app remains **debug-signed** by owner decision
+(#13 / A9): a production release requires the owner to sign with their own keystore per
+`docs/RELEASE_SIGNING.md` before it can ship.
