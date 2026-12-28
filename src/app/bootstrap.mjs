@@ -8,7 +8,7 @@
 // queryable; replacing the app's own store/load calls with it is a later step.
 
 import { IndexedDbKV, WebStorageKV } from '../storage/kv.mjs';
-import { openStore, getOrCreateWebKey } from './storage-service.mjs';
+import { openStore } from './storage-service.mjs';
 import { importKeyRaw } from '../storage/crypto.mjs';
 
 // Canonical feature modules (G2–G4). Exposed under fc2.lib so the UI can be moved
@@ -43,18 +43,16 @@ async function nativeKeyProvider(kv) {
     const kv = new IndexedDbKV();
     const legacyKV = new WebStorageKV(globalThis.localStorage);
 
-    // On native, prefer the Keystore-backed key; fall back to the web key if the
-    // plugin isn't present yet (so the app never hard-fails during rollout).
-    const keyProvider = isNative
-      ? async (k) => {
-          try { return await nativeKeyProvider(k); }
-          catch (e) { console.warn('[fc2] Keystore key unavailable, using web key:', e.message); return getOrCreateWebKey(k); }
-        }
-      : undefined;
+    // On native, the Keystore-backed key is REQUIRED. If it is unavailable we do
+    // NOT silently fall back to the web key (a weaker key that would re-wrap the
+    // protected data); openStore returns an explicit protected-recovery state so
+    // the app can tell the user and avoid writing sensitive data in the clear.
+    const keyProvider = isNative ? async (k) => nativeKeyProvider(k) : undefined;
 
     const res = await openStore({ kv, legacyKV, keyProvider });
     Object.assign(api, res);
-    if (res.recovery) console.warn('[fc2] canonical store in read-only recovery mode:', res.error?.message);
+    api.recoveryReason = res.recoveryReason || null;
+    if (res.recovery) console.warn('[fc2] canonical store in read-only recovery mode (' + (res.recoveryReason||'unknown') + '):', res.error?.message);
     if (res.migrated) console.log('[fc2] migrated legacy data:', JSON.stringify(res.report?.counts));
   } catch (e) {
     api.error = e;

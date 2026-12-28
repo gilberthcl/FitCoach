@@ -37,13 +37,21 @@ async function hasLegacyData(legacyKV) {
  * @returns {{repo, migrated:boolean, recovery:boolean, report:object|null, error?:Error}}
  */
 export async function openStore({ kv, legacyKV, keyProvider } = {}) {
-  const key = keyProvider ? await keyProvider(kv) : await getOrCreateWebKey(kv);
+  // Obtaining the key must not silently degrade. On native, a Keystore failure
+  // must NOT fall back to the web key (that would be a weaker, different key
+  // silently overwriting protected data) — surface an explicit recovery state.
+  let key;
+  try {
+    key = keyProvider ? await keyProvider(kv) : await getOrCreateWebKey(kv);
+  } catch (e) {
+    return { repo: null, migrated: false, recovery: true, report: null, error: e, recoveryReason: 'key_unavailable' };
+  }
   const repo = new Repository(kv, key);
   try {
     await repo.init();
   } catch (e) {
     // corrupt/wrong-key -> read-only recovery, never a reset
-    return { repo, migrated: false, recovery: true, report: null, error: e };
+    return { repo, migrated: false, recovery: true, report: null, error: e, recoveryReason: 'decrypt_failed' };
   }
 
   let migrated = false, report = null;

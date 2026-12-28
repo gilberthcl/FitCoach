@@ -2182,18 +2182,105 @@ function sndDone(){ beep(523,.35,.28,'sine',0);beep(659,.35,.28,'sine',.2);beep(
 function sndNewEx(){ beep(440,.08,.22,'sine',0);beep(550,.18,.26,'sine',.1); }
 
 // ═══════════════════════════════════════════════════════════════
-// STORAGE
+// STORAGE — canonical encrypted store is the system of record for all
+// sensitive app data. localStorage is used only (a) as a pre-boot bridge
+// until the encrypted store is open, and (b) for ephemeral/transient keys.
+// Once the secure cache is hydrated, sensitive writes go to the encrypted
+// canonical store and the plaintext localStorage copy is removed.
 // ═══════════════════════════════════════════════════════════════
-function store(k,v){ try{
-  // Security: the Anthropic API key is NEVER written to localStorage in plaintext.
-  // It lives only in memory (profile.apiKey) for the session and encrypted in the
-  // canonical fc2 store. Strip it from any persisted profile.
+var APP_KV_KIND = 'app_kv';
+var TRANSIENT_KEYS = { 'today_workout':1, 'today_workouts':1 };   // ephemeral; regenerated; stay in localStorage
+var _secureCache = null;      // key -> value; authoritative once hydrated from the encrypted store
+var _secureReady = false;     // true once hydration decided (either secure-backed or legacy-fallback)
+function _isTransient(k){ return !!TRANSIENT_KEYS[k]; }
+function _secureBacked(){ return _secureReady && _secureCache!==null && window.fc2 && fc2.ready && fc2.repo && !fc2.recovery; }
+// Terminal protected-recovery state: the encrypted store exists but cannot be
+// opened (wrong/again-unavailable key, or tampered data). We must NOT write
+// sensitive data in the clear here, and must NOT treat it as "no data".
+function _recoveryLocked(){ return !!(window.fc2 && fc2.ready && fc2.recovery); }
+function _cloneVal(v){ try{ return (v===undefined)?v:JSON.parse(JSON.stringify(v)); }catch(e){ return v; } }
+function _kvRecord(k,v){ return { id:'kv_'+k, kind:APP_KV_KIND, schemaVersion:2, source:'manual', date:null, recordedAt:new Date().toISOString(), data:{ k:k, v:v } }; }
+
+// Serialize encrypted writes so concurrent store() calls can't race/lose updates.
+var _securePersistQueue = Promise.resolve();
+function _securePersist(k,v){
+  _securePersistQueue = _securePersistQueue.then(function(){
+    if(!_secureBacked()) return;
+    return fc2.repo.upsert([ _kvRecord(k,v) ]);
+  }).catch(function(e){ try{ console.warn('[fc2] secure persist failed for', k, e&&e.message); }catch(_){} });
+  return _securePersistQueue;
+}
+function _secureDelete(k){
+  _securePersistQueue = _securePersistQueue.then(function(){
+    if(!_secureBacked()) return;
+    return fc2.repo.commit(function(draft){ delete draft.records['kv_'+k]; });
+  }).catch(function(e){ try{ console.warn('[fc2] secure delete failed for', k, e&&e.message); }catch(_){} });
+  return _securePersistQueue;
+}
+
+function store(k,v){
+  // The Anthropic API key is NEVER persisted here (plaintext or otherwise). Strip it.
   if(k==='profile' && v && typeof v==='object'){
     var c={}; for(var p in v){ if(Object.prototype.hasOwnProperty.call(v,p) && p!=='apiKey') c[p]=v[p]; }
-    localStorage.setItem('fc_profile', JSON.stringify(c)); return;
+    v=c;
   }
-  localStorage.setItem('fc_'+k, JSON.stringify(v));
-}catch(e){} }
+  if(_secureBacked() && !_isTransient(k)){
+    _secureCache[k]=v;
+    _securePersist(k,v);
+    try{ localStorage.removeItem('fc_'+k); }catch(e){}   // ensure no plaintext copy lingers
+    return;
+  }
+  // Protected-recovery: refuse to write sensitive data in the clear (no silent fallback).
+  if(_recoveryLocked() && !_isTransient(k)){ try{ console.warn('[fc2] write blocked in recovery mode:', k); }catch(e){} return; }
+  try{ localStorage.setItem('fc_'+k, JSON.stringify(v)); }catch(e){}
+}
+// Remove a key from both the secure cache/store and any legacy plaintext copy.
+function removeKey(k){
+  if(_secureBacked() && !_isTransient(k)){ if(_secureCache) delete _secureCache[k]; _secureDelete(k); }
+  try{ localStorage.removeItem('fc_'+k); }catch(e){}
+}
+
+// Hydrate the secure cache from the encrypted store. On first cutover, seed it
+// from the current plaintext localStorage and then PURGE the plaintext — but only
+// after the encrypted write succeeds (no data loss). In recovery mode we cannot
+// decrypt, so we fall back to legacy reads and never purge.
+async function _hydrateSecure(){
+  if(_secureReady) return;
+  if(!(window.fc2 && fc2.ready && fc2.repo) || fc2.recovery){
+    _secureCache = null; _secureReady = true; return;   // legacy fallback (no secure backing available)
+  }
+  var cache = {};
+  try{
+    (fc2.repo.listByKind(APP_KV_KIND)||[]).forEach(function(r){ if(r && r.data && typeof r.data.k==='string') cache[r.data.k]=r.data.v; });
+  }catch(e){}
+  var hadCanonical = Object.keys(cache).length>0;
+  try{
+    if(!hadCanonical){
+      // First cutover: copy sensitive plaintext keys into the encrypted store.
+      var seed=[], recs=[];
+      for(var i=0;i<localStorage.length;i++){
+        var key=localStorage.key(i); if(!key || key.indexOf('fc_')!==0) continue;
+        var kk=key.slice(3); if(_isTransient(kk) || kk==='apikey_backup') continue;
+        var val; try{ val=JSON.parse(localStorage.getItem(key)); }catch(e){ val=localStorage.getItem(key); }
+        cache[kk]=val; seed.push(kk); recs.push(_kvRecord(kk,val));
+      }
+      if(recs.length){ await fc2.repo.upsert(recs); }           // throws -> caught below, abort cutover (keep plaintext)
+      seed.forEach(function(kk){ try{ localStorage.removeItem('fc_'+kk); }catch(e){} });
+    } else {
+      // Canonical is authoritative: purge any stale plaintext sensitive copies.
+      for(var j=localStorage.length-1;j>=0;j--){
+        var k2=localStorage.key(j); if(!k2 || k2.indexOf('fc_')!==0) continue;
+        var kk2=k2.slice(3); if(_isTransient(kk2) || kk2==='apikey_backup') continue;
+        try{ localStorage.removeItem(k2); }catch(e){}
+      }
+    }
+    _secureCache = cache; _secureReady = true;
+  }catch(e){
+    // Could not persist to the encrypted store: stay on legacy plaintext (no loss, no false cutover).
+    try{ console.warn('[fc2] secure hydrate failed; staying on legacy storage:', e&&e.message); }catch(_){}
+    _secureCache = null; _secureReady = true;
+  }
+}
 
 // Secure API-key bridge (ADR-0002): persist the user's key only in the encrypted
 // canonical store; keep it in memory for this session's direct Anthropic calls.
@@ -2209,7 +2296,12 @@ function hydrateApiKeyFromSecureStore(){
 function hasAiConsent(){ try{ return !!(window.fc2&&fc2.repo&&fc2.lib&&fc2.lib.consent.getConsent(fc2.repo,'ai_analysis')); }catch(e){ return false; } }
 function grantAiConsent(){ try{ if(window.fc2&&fc2.repo&&fc2.lib) fc2.lib.consent.setConsent(fc2.repo,'ai_analysis',true); }catch(e){} }
 window.addEventListener('fc2-ready',function(){ hydrateApiKeyFromSecureStore(); var el=document.getElementById('prof-apikey-input'); if(el&&profile&&profile.apiKey) el.value=profile.apiKey; });
-function load(k,def){ try{var v=localStorage.getItem('fc_'+k);return v!==null?JSON.parse(v):def;}catch(e){return def;} }
+function load(k,def){
+  if(_secureBacked() && !_isTransient(k)){
+    return (_secureCache && (k in _secureCache)) ? _cloneVal(_secureCache[k]) : def;
+  }
+  try{ var v=localStorage.getItem('fc_'+k); return v!==null?JSON.parse(v):def; }catch(e){ return def; }
+}
 // Honest helpers: never fabricate missing personal data in prompts/UI.
 function _num(x){ return (typeof x==='number' && isFinite(x)) ? x : null; }
 function _pv(x,u){ return (x==null) ? 'desconocido' : (x+(u||'')); }
@@ -2423,10 +2515,27 @@ async function pinMakeStored(pin){
 
 function pinPress(d){
   ctx();
+  if(_pinLockRemaining() > 0){ _renderPinLock(); return; }   // locked out: ignore input
   if(pinEntry.length >= 6) return;
   pinEntry += d;
   updatePinDots();
   if(pinEntry.length === 6) setTimeout(checkPin, 120);
+}
+
+// Seconds remaining on a PIN lockout (0 if not locked). Persisted (encrypted), so
+// a reload cannot bypass it.
+function _pinLockRemaining(){
+  if(!profile || !profile.pinLockUntil) return 0;
+  var ms = profile.pinLockUntil - Date.now();
+  return ms>0 ? Math.ceil(ms/1000) : 0;
+}
+var _pinLockTimer=null;
+function _renderPinLock(){
+  var secs=_pinLockRemaining();
+  var err=document.getElementById('pin-error');
+  if(secs<=0){ if(err) err.textContent=''; if(_pinLockTimer){ clearInterval(_pinLockTimer); _pinLockTimer=null; } return; }
+  if(err) err.textContent='Demasiados intentos. Espera '+secs+'s.';
+  if(!_pinLockTimer){ _pinLockTimer=setInterval(_renderPinLock, 1000); }
 }
 
 function pinDel(){
@@ -2443,7 +2552,10 @@ function updatePinDots(){
   }
 }
 
+var PIN_MAX_TRIES = 5;          // failures before the first lockout
 async function checkPin(){
+  // Enforce an active lockout even if input slipped through.
+  if(_pinLockRemaining() > 0){ pinEntry=''; updatePinDots(); _renderPinLock(); return; }
   var ok = false;
   try{
     if(profile && profile.pinHash && profile.pinSalt){
@@ -2455,14 +2567,30 @@ async function checkPin(){
     }
   }catch(e){ ok = false; }
   if(ok){
+    if(profile){ profile.pinFails=0; profile.pinLockUntil=0; try{ store('profile', profile); }catch(e){} }
+    if(_pinLockTimer){ clearInterval(_pinLockTimer); _pinLockTimer=null; }
     bootApp();
   } else {
-    document.getElementById('pin-error').textContent = 'PIN incorrecto. Inténtalo de nuevo.';
+    // Count the failure and apply an escalating lockout, persisted encrypted so a
+    // reload cannot reset it. Backoff: 30s, 60s, 120s, … capped at 15 min.
+    if(profile){
+      profile.pinFails = (profile.pinFails||0) + 1;
+      if(profile.pinFails >= PIN_MAX_TRIES){
+        var over = profile.pinFails - PIN_MAX_TRIES;
+        var lockMs = Math.min(15*60*1000, 30*1000*Math.pow(2, over));
+        profile.pinLockUntil = Date.now() + lockMs;
+      }
+      try{ store('profile', profile); }catch(e){}
+    }
     for(var i=0;i<6;i++) document.getElementById('pd'+i).className = 'pin-dot error';
+    var remaining = profile ? Math.max(0, PIN_MAX_TRIES - (profile.pinFails||0)) : 0;
+    var err=document.getElementById('pin-error');
+    if(_pinLockRemaining() > 0){ _renderPinLock(); }
+    else if(err){ err.textContent = 'PIN incorrecto.' + (remaining<=2 && remaining>0 ? ' '+remaining+' intento(s) antes del bloqueo.' : ' Inténtalo de nuevo.'); }
     setTimeout(function(){
       pinEntry = '';
       updatePinDots();
-      document.getElementById('pin-error').textContent = '';
+      if(_pinLockRemaining() <= 0){ var e2=document.getElementById('pin-error'); if(e2) e2.textContent=''; }
     }, 900);
   }
 }
@@ -2486,6 +2614,20 @@ async function migratePinToHash(){
 window.addEventListener('DOMContentLoaded', function(){
   var logo = document.getElementById('pin-logo'); if(logo) logo.innerHTML = icon('dumbbell',54);
   if(typeof setNavIcons==='function') setNavIcons();
+  // Gate the startup decision on the encrypted store so sensitive data is read
+  // from (and plaintext purged into) the secure cache before we branch.
+  var _begun=false;
+  function _begin(){ if(_begun) return; _begun=true; _hydrateSecure().then(_startApp).catch(function(e){ try{console.error('[fc2] hydrate error',e);}catch(_){ } _secureReady=true; _startApp(); }); }
+  if(window.fc2 && fc2.ready){ _begin(); }
+  else { window.addEventListener('fc2-ready', _begin, { once:true }); setTimeout(_begin, 5000); }  // fallback if fc2 never readies
+});
+
+function _startApp(){
+  // Protected recovery: the encrypted store exists but is locked. Do NOT read
+  // from plaintext as if onboarded, and NEVER wipe to onboarding (that would
+  // destroy the user's protected data). Show an explicit recovery screen.
+  if(_recoveryLocked()){ showRecoveryScreen(); return; }
+
   profile = load('profile', null);
 
   // No onboarded profile -> wipe old data and run the onboarding wizard
@@ -2502,8 +2644,7 @@ window.addEventListener('DOMContentLoaded', function(){
   sessions = load('sessions', []);
   weightLog = load('weightLog', []);
 
-  // API key is loaded from the encrypted canonical store (never plaintext) once fc2
-  // is ready; see the 'fc2-ready' handler. Purge any legacy plaintext backup.
+  // API key lives only in the encrypted canonical store (never plaintext). Purge any legacy backup.
   try{ localStorage.removeItem('fc_apikey_backup'); }catch(e){}
   hydrateApiKeyFromSecureStore();
 
@@ -2511,9 +2652,31 @@ window.addEventListener('DOMContentLoaded', function(){
   if(profile.pin && !(profile.pinHash && profile.pinSalt)){ try{ migratePinToHash(); }catch(e){} }
 
   // PIN is optional
-  if(profile.pinEnabled && (profile.pinHash || profile.pin)){ showScreen('pin'); }
+  if(profile.pinEnabled && (profile.pinHash || profile.pin)){ showScreen('pin'); if(_pinLockRemaining()>0) _renderPinLock(); }
   else { bootApp(); }
-});
+}
+
+// Explicit protected-recovery screen. Shown when the encrypted store cannot be
+// opened. We never wipe or silently downgrade to plaintext; the user retries
+// (e.g. after the Keystore is available again) or restores from a backup.
+function showRecoveryScreen(){
+  var reason = (window.fc2 && fc2.recoveryReason) || '';
+  var detail = reason==='key_unavailable'
+    ? 'No se pudo acceder a la clave segura del dispositivo (Android Keystore). Tus datos siguen cifrados y protegidos; no se mostrarán ni modificarán hasta poder desbloquearlos. No se ha borrado nada.'
+    : 'No se pudo descifrar tu almacenamiento seguro (clave no disponible o datos alterados). Tus datos siguen cifrados y no se han borrado.';
+  var ov=document.createElement('div');
+  ov.id='recovery-overlay';
+  ov.style.cssText='position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px';
+  ov.innerHTML='<div class="panel" style="max-width:420px;width:100%">'
+    +'<div class="eyebrow" style="color:var(--warning)">Modo de recuperación protegido</div>'
+    +'<h2 style="margin:6px 0 10px">Tus datos están protegidos</h2>'
+    +'<p class="caption" style="margin-bottom:14px">'+_esc(detail)+'</p>'
+    +'<button class="btn btn-primary btn-block" onclick="location.reload()">Reintentar</button>'
+    +'<button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="document.getElementById(\'import-file-input\').click()">Restaurar desde una copia cifrada</button>'
+    +'<p class="caption" style="margin-top:12px;color:var(--text-muted);font-size:11px">En un dispositivo Android, esto suele resolverse al desbloquear el teléfono o reiniciar la app para que el Keystore vuelva a estar disponible.</p>'
+    +'</div>';
+  document.body.appendChild(ov);
+}
 
 function bootApp(){
   cleanOldDaylogs();
@@ -2571,7 +2734,12 @@ function askPassphrase(opts){
 
 async function exportData(){
   var legacy={};
+  // Any keys still in localStorage (transient + anything pre-cutover).
   for(var i=0;i<localStorage.length;i++){ var key=localStorage.key(i); if(key&&key.indexOf('fc_')===0){ try{ legacy[key]=JSON.parse(localStorage.getItem(key)); }catch(e){ legacy[key]=localStorage.getItem(key); } } }
+  // Authoritative sensitive data lives in the secure cache once cut over.
+  if(_secureCache){ Object.keys(_secureCache).forEach(function(kk){ legacy['fc_'+kk]=_cloneVal(_secureCache[kk]); }); }
+  // Never export the API key, even if a stale profile copy somehow holds one.
+  if(legacy['fc_profile'] && typeof legacy['fc_profile']==='object' && 'apiKey' in legacy['fc_profile']){ delete legacy['fc_profile'].apiKey; }
   var canonical=null;
   try{ if(_fc2Ready()){ canonical=fc2.lib.aiKeys.redactForExport(fc2.repo.getSnapshot()); } }catch(e){ canonical=null; }
   var bundle={ appName:'FitCoach', bundleVersion:3, exportedAt:new Date().toISOString(), legacy:legacy, canonical:canonical };
@@ -2596,23 +2764,62 @@ async function exportData(){
   }catch(e){ showToast('No se pudo cifrar: '+e.message); }
 }
 
+// Transactional, validated restore. VALIDATE everything before any data is
+// deleted; apply the secure path as one atomic encrypted commit (all-or-nothing);
+// never suppress a persistence error or report success after a partial write.
 async function _restoreBundle(bundle){
-  // Legacy localStorage — replace fc_* wholesale, but never write an apiKey back.
-  var legacy=bundle.legacy||bundle.data||{};
-  var toRemove=[]; for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf('fc_')===0) toRemove.push(k); }
-  toRemove.forEach(function(k){ localStorage.removeItem(k); });
-  Object.keys(legacy).forEach(function(key){
-    try{
-      var val=legacy[key];
-      if(key==='fc_profile' && val && typeof val==='object' && 'apiKey' in val){ delete val.apiKey; }
-      localStorage.setItem(key, typeof val==='string'?val:JSON.stringify(val));
-    }catch(err){}
+  var legacy = bundle.legacy || bundle.data || {};
+  if(!legacy || typeof legacy!=='object') throw new Error('la copia no contiene datos válidos');
+
+  // 1) Validate canonical records up front (excluding secrets + app_kv, which we
+  //    rebuild from legacy). A malformed record aborts BEFORE any deletion.
+  var canonRecs=[];
+  if(bundle.canonical && bundle.canonical.records){
+    if(typeof bundle.canonical.records!=='object') throw new Error('registros cifrados inválidos en la copia');
+    var ids=Object.keys(bundle.canonical.records);
+    for(var ii=0; ii<ids.length; ii++){
+      var r=bundle.canonical.records[ids[ii]];
+      if(!r || r.id!==ids[ii]) throw new Error('registro cifrado con id inconsistente');
+      if(typeof r.id!=='string' || typeof r.kind!=='string' || !('data' in r)) throw new Error('registro cifrado malformado: '+ids[ii]);
+      if(r.id==='settings_secrets' || r.id.indexOf('kv_')===0) continue;  // secrets excluded; app_kv rebuilt from legacy
+      canonRecs.push(r);
+    }
+  }
+
+  // 2) Build and validate the sensitive KV set from legacy (strip apiKey).
+  var kvEntries=[];
+  Object.keys(legacy).forEach(function(fk){
+    if(fk.indexOf('fc_')!==0) return;
+    var kk=fk.slice(3); if(kk==='apikey_backup') return;
+    var val=legacy[fk];
+    if(fk==='fc_profile' && val && typeof val==='object' && 'apiKey' in val){ val=Object.assign({},val); delete val.apiKey; }
+    try{ JSON.stringify(val); }catch(e){ throw new Error('valor no serializable en '+fk); }
+    kvEntries.push({ k:kk, v:val });
   });
-  // Canonical encrypted store — re-upsert records (re-encrypted on-device). The
-  // secrets record was redacted on export, so the existing API key is preserved.
-  if(bundle.canonical && bundle.canonical.records && _fc2Ready() && !fc2.recovery){
-    var recs=Object.keys(bundle.canonical.records).map(function(id){ return bundle.canonical.records[id]; }).filter(function(r){ return r && r.id && r.id!=='settings_secrets'; });
-    if(recs.length){ try{ await fc2.repo.upsert(recs); }catch(e){} }
+
+  if(_secureBacked()){
+    // 3a) One atomic encrypted commit: replace all app_kv + merge canonical records.
+    //     Repository.commit writes the whole snapshot or nothing (rollback on error).
+    await _securePersistQueue;   // drain any in-flight secure writes first
+    await fc2.repo.commit(function(draft){
+      Object.keys(draft.records).forEach(function(id){ if(id.indexOf('kv_')===0) delete draft.records[id]; });
+      kvEntries.forEach(function(e){ draft.records['kv_'+e.k]=_kvRecord(e.k, e.v); });
+      canonRecs.forEach(function(r){ draft.records[r.id]=r; });
+    });
+    // Only AFTER a successful commit do we drop superseded plaintext.
+    for(var j=localStorage.length-1;j>=0;j--){ var k2=localStorage.key(j); if(!k2||k2.indexOf('fc_')!==0) continue; var kk2=k2.slice(3); if(_isTransient(kk2)||kk2==='apikey_backup') continue; try{ localStorage.removeItem(k2); }catch(e){} }
+    // Refresh the in-memory cache from what we just persisted.
+    var nc={}; kvEntries.forEach(function(e){ nc[e.k]=e.v; }); _secureCache=nc;
+  } else {
+    // 3b) No secure backing (recovery/legacy). If the backup carries encrypted
+    //     records we cannot write, REFUSE before touching existing data — no partial.
+    if(canonRecs.length) throw new Error('almacenamiento cifrado no disponible; no se restaura para evitar una restauración parcial');
+    // Validate serialization of every entry, THEN swap (delete old, write new).
+    var serial={}; kvEntries.forEach(function(e){ serial['fc_'+e.k]=(typeof e.v==='string'?e.v:JSON.stringify(e.v)); });
+    var old=[]; for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf('fc_')===0) old.push(k); }
+    old.forEach(function(k){ localStorage.removeItem(k); });
+    var failed=[]; Object.keys(serial).forEach(function(fk){ try{ localStorage.setItem(fk, serial[fk]); }catch(err){ failed.push(fk); } });
+    if(failed.length) throw new Error('fallo al restaurar '+failed.length+' elemento(s)');
   }
 }
 
@@ -2652,18 +2859,25 @@ function importData(event){
 }
 
 function cleanOldDaylogs(){
-  // Remove daily check-in logs older than 12 months to keep localStorage lean
+  // Remove daily check-in logs older than 12 months. Works against the secure
+  // store (via the daylog_keys index) when hydrated, and localStorage otherwise.
   var cutoff = new Date();
   cutoff.setMonth(cutoff.getMonth() - 12);
   var cutoffKey = cutoff.toISOString().slice(0,10);
   var removed = 0;
-  for(var i = localStorage.length - 1; i >= 0; i--){
-    var key = localStorage.key(i);
-    if(key && key.startsWith('fc_daylog_')){
-      var dateKey = key.replace('fc_daylog_','');
-      if(dateKey < cutoffKey){
-        localStorage.removeItem(key);
-        removed++;
+  if(_secureBacked()){
+    var keys = load('daylog_keys', []) || [];
+    var kept = keys.filter(function(dk){
+      if(dk < cutoffKey){ removeKey('daylog_'+dk); removed++; return false; }
+      return true;
+    });
+    if(removed>0) store('daylog_keys', kept);
+  } else {
+    for(var i = localStorage.length - 1; i >= 0; i--){
+      var key = localStorage.key(i);
+      if(key && key.startsWith('fc_daylog_')){
+        var dateKey = key.replace('fc_daylog_','');
+        if(dateKey < cutoffKey){ localStorage.removeItem(key); removed++; }
       }
     }
   }
@@ -3389,6 +3603,12 @@ async function generateWorkouts(dayData){
     'Primary goal: '+(profile.goal||'lose_weight')+' | Target session length: '+(profile.minutesPerSession||30)+' min',
     'Injuries/limitations: '+((profile.injuries&&profile.injuries.length&&profile.injuries.join(',')!=='none')?profile.injuries.join(', '):'None')+' — avoid movements that stress these areas',
     'Program day: '+(profile.weekDay||1)+' | Days since start: '+daysSinceStart+' | Fitness level: '+(profile.level||'beginner'),
+    '',
+    '## CONFIRMED HEALTH DATA (user-verified from documents; respect it, do not re-estimate)',
+    'Treatment context: '+(_treatmentContext()||'none on record'),
+    'Confirmed observations: '+(_confirmedObservationsSummary(8)||'none on record'),
+    'Confirmed restrictions (MUST respect): '+(_confirmedRestrictions()||'none on record'),
+    'Use these only as context for safe, tolerable programming. Never diagnose, never prescribe or change medication, never set a weight deadline.',
     '',
     '## PHYSICAL CONDITION STAGE',
     stage,
@@ -4401,8 +4621,8 @@ function reopenWizard(){
 function showDevPanel(){ document.getElementById('dev-panel-modal').classList.add('active'); }
 function devClearToday(){
   var k='daylog_'+todayDateKey();
-  localStorage.removeItem('fc_'+k);
-  var keys=load('daylog_keys',[]); 
+  removeKey(k);
+  var keys=load('daylog_keys',[]);
   keys=keys.filter(function(x){return x!==todayDateKey();}); 
   store('daylog_keys',keys);
   document.getElementById('dev-panel-modal').classList.remove('active');
@@ -4419,7 +4639,7 @@ function devClearWorkouts(){
 function devClearAllLogs(){
   if(!confirm('¿Borrar TODOS los check-ins diarios?')) return;
   var keys=load('daylog_keys',[]);
-  keys.forEach(function(k){ localStorage.removeItem('fc_daylog_'+k); });
+  keys.forEach(function(k){ removeKey('daylog_'+k); });
   store('daylog_keys',[]);
   document.getElementById('dev-panel-modal').classList.remove('active');
   showToast(' Todos los check-ins borrados');
@@ -4967,6 +5187,7 @@ async function scoreDay(dayData){
   var prompt = [
     'You are a supportive nutrition reviewer. Review yesterday supportively and return ONLY JSON. Do not reward skipping meals or penalize specific foods; missing data is unknown, not zero.',
     'ATHLETE: '+(profile.name||'the user')+', '+_pv(cwv,'kg')+', BMI '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
+    'CONFIRMED HEALTH DATA (user-verified; respect, do not re-estimate) — treatment: '+(_treatmentContext()||'none')+'; observations: '+(_confirmedObservationsSummary(6)||'none')+'; restrictions: '+(_confirmedRestrictions()||'none'),
     'OFF-PLAN MEAL YESTERDAY: '+(dayData.cheat_day==='yes'?'YES ('+( dayData.cheat_intensity||'unknown')+') — '+( dayData.cheat_desc||'no description')+'  NOTE: never penalize eating off-plan; treat it as normal and supportive':'No, typical day'),
     'Sleep: '+(dayData.sleep_score||5)+'/10'+(dayData.sleep_under6?' (UNDER 6H)':''),
     'Breakfast: '+(dayData.breakfast||'unknown')+(dayData.breakfast_desc?' - '+dayData.breakfast_desc:'')+(dayData.had_bread?' [BREAD]':''),
@@ -5079,6 +5300,11 @@ async function scoreAndGenerate(dayData){
     'Height: '+_pv(hv,'cm')+' | Weight: '+_pv(cwv,'kg')+' | Goal: '+_pv(gwv,'kg')+' | BMI: '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
     (weightLost!=null?'Cambio desde el inicio: '+weightLost.toFixed(1)+'kg (observado, sin fecha de meta).':'Progreso: aún sin suficientes datos de peso.'),
     'Program day: '+(profile.weekDay||1)+' | Level: '+(profile.level||'beginner'),
+    '',
+    '## CONFIRMED HEALTH DATA (user-verified from documents; respect it, do not re-estimate)',
+    'Treatment context: '+(_treatmentContext()||'none on record'),
+    'Confirmed observations: '+(_confirmedObservationsSummary(8)||'none on record'),
+    'Confirmed restrictions (MUST respect): '+(_confirmedRestrictions()||'none on record'),
     '',
     '## PHYSICAL CONDITION',
     stage,
@@ -6559,12 +6785,25 @@ async function obFinish(){
   bootApp();
 }
 
-// Wipe all app data (fresh start) except the API-key backup
+// Wipe all app data (fresh start). Clears both the encrypted secure store
+// (app_kv records) and any legacy plaintext localStorage keys.
 function obClearData(){
   try {
     var rm = [];
     for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k && k.indexOf('fc_')===0) rm.push(k); }
     rm.forEach(function(k){ localStorage.removeItem(k); });
+  } catch(e){}
+  try {
+    if(_secureBacked()){
+      var cacheKeys = _secureCache ? Object.keys(_secureCache) : [];
+      _secureCache = {};
+      _securePersistQueue = _securePersistQueue.then(function(){
+        if(!_secureBacked()) return;
+        return fc2.repo.commit(function(draft){
+          cacheKeys.forEach(function(kk){ delete draft.records['kv_'+kk]; });
+        });
+      }).catch(function(e){ try{console.warn('[fc2] clear failed',e&&e.message);}catch(_){ } });
+    }
   } catch(e){}
 }
 </script>
@@ -6673,11 +6912,38 @@ function _detail(k,v){ return '<div class="detail-row"><span class="secondary">'
 function _fld(lbl,input){ return '<div class="field"><label>'+lbl+'</label>'+input+'</div>'; }
 var _MONTHS_ABBR=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 function _dlabel(ds){ var dt=new Date(ds); return isNaN(dt)?'':dt.getDate()+' '+_MONTHS_ABBR[dt.getMonth()]; }
+// Episode progress indicator. Handles three cases honestly:
+//  - no declared duration  → INDETERMINATE (no fabricated target/deadline)
+//  - duration 1..16 weeks  → exactly N discrete week segments
+//  - duration > 16 weeks   → proportional fill bar (segments would be too thin)
+//  - elapsed >= duration   → "duración estimada superada" (never pinned at week 12)
 function _episodeMeter(weeksElapsed, durationWeeks){
-  var n=Math.min(durationWeeks||12,12); if(n<1)n=12;
-  var cur=Math.min(Math.max(weeksElapsed,0),n-1), s='';
-  for(var i=0;i<n;i++){ var c=i<cur?'elapsed':(i===cur?'current':''); s+='<span class="'+c+'"></span>'; }
-  return '<div class="episode-meter" role="img" aria-label="Semana '+(cur+1)+' de '+(durationWeeks||n)+'">'+s+'</div>';
+  var elapsed = Math.max(0, weeksElapsed|0);
+  var D = (durationWeeks!=null && Number(durationWeeks)>=1) ? Math.round(Number(durationWeeks)) : null;
+
+  if(D==null){
+    // Indeterminate: in progress, no endpoint implied.
+    return '<div class="episode-meter" role="img" aria-label="Semana '+(elapsed+1)+', sin duración definida" '
+      +'style="display:block;height:5px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--accent-secondary) 0 8px,var(--line) 8px 16px)"></div>';
+  }
+
+  var exceeded = elapsed >= D;
+  if(D > 16){
+    var pct = Math.max(2, Math.min(100, Math.round(((elapsed+1)/D)*100)));
+    return '<div class="episode-meter" role="img" aria-label="Semana '+(elapsed+1)+' de '+D+(exceeded?' (duración estimada superada)':'')+'" '
+      +'style="display:block;height:5px;border-radius:2px;background:var(--line);overflow:hidden">'
+      +'<span style="display:block;height:5px;border-radius:2px;width:'+pct+'%;background:'+(exceeded?'var(--warning)':'var(--accent-secondary)')+'"></span></div>';
+  }
+
+  // Discrete week segments — exactly D columns (not a fixed 12).
+  var cur = Math.min(elapsed, D-1), s='';
+  for(var i=0;i<D;i++){
+    var filled = i < Math.min(elapsed, D);
+    var c = exceeded ? 'elapsed' : (i===cur ? 'current' : (filled ? 'elapsed' : ''));
+    s += '<span class="'+c+'"></span>';
+  }
+  return '<div class="episode-meter" role="img" aria-label="Semana '+(elapsed+1)+' de '+D+(exceeded?' (duración estimada superada)':'')+'" '
+    +'style="grid-template-columns:repeat('+D+',minmax(0,1fr))">'+s+'</div>';
 }
 function _weightChart(pts){
   var p=pts.slice(-6); if(p.length<2) return '';
@@ -6702,31 +6968,80 @@ function _weightChart(pts){
 }
 
 // Confirmed weight observations (from documents) as chart points.
+// Confirmed BODY-WEIGHT points for the composition chart. Identity is by METRIC,
+// not unit — fat mass and muscle mass are also in kg and must NOT be plotted here.
+// The X value uses the MEASUREMENT date only; a point without a real measurement
+// date is NOT placed on the date axis using the confirmation date (no silent swap).
 function _confirmedWeightPoints(){
   if(!_fc2Ready()) return [];
   var out=[];
   var obs=fc2.repo.listByKind('observation').filter(function(r){return (r.id||'').indexOf('obs_')===0;});
   obs.forEach(function(r){
     var d=r.data||{};
-    var unit=(d.canonical&&d.canonical.unit)||d.originalUnit||'';
+    if(d.metric!=='body_weight') return;                 // only body weight, by identity
     var val=(d.canonical&&typeof d.canonical.value==='number')?d.canonical.value:Number(d.originalValue);
-    var isWeight=/kg/i.test(String(unit)) || /peso|weight/i.test(String(d.rawLabel||''));
-    if(isWeight && typeof val==='number' && !isNaN(val) && val>0 && val<400){
-      var date=d.observedAt||d.date||r.confirmedAt||r.createdAt||null;
-      if(date) out.push({date:date, kg:val, src:'documento'});
-    }
+    if(!(typeof val==='number' && !isNaN(val) && val>0 && val<400)) return;
+    var date=d.measuredAt||r.date||null;                 // measurement date ONLY (never confirmedAt)
+    if(!date) return;                                    // no measurement date → not placed on the date axis
+    out.push({date:date, kg:val, src:'documento', measured:true});
   });
   return out;
 }
-// Short, labeled summary of the most recent confirmed observations for AI context.
-// User-confirmed data only; never raw document text. Kept compact and non-identifying.
+// Count of confirmed body-weight observations that lack a measurement date (so the
+// UI can disclose them honestly instead of silently dropping or misdating them).
+function _confirmedWeightUndated(){
+  if(!_fc2Ready()) return 0;
+  try{
+    return fc2.repo.listByKind('observation').filter(function(r){
+      var d=r.data||{}; if((r.id||'').indexOf('obs_')!==0 || d.metric!=='body_weight') return false;
+      var val=(d.canonical&&typeof d.canonical.value==='number')?d.canonical.value:Number(d.originalValue);
+      return (typeof val==='number'&&!isNaN(val)&&val>0&&val<400) && !(d.measuredAt||r.date);
+    }).length;
+  }catch(e){ return 0; }
+}
+// Structured summary of the most recent confirmed observations for AI context:
+// metric identity, value+unit, measurement date, method and evidence page. Only
+// user-confirmed values; never raw document text. Compact and non-identifying.
 function _confirmedObservationsSummary(maxItems){
   if(!_fc2Ready()) return '';
   try{
     var obs=fc2.repo.listByKind('observation').filter(function(r){return (r.id||'').indexOf('obs_')===0;});
     if(!obs.length) return '';
-    obs=obs.slice().sort(function(a,b){ return String(b.confirmedAt||'').localeCompare(String(a.confirmedAt||'')); }).slice(0, maxItems||6);
-    return obs.map(function(r){ var d=r.data||{}; var u=(d.canonical&&d.canonical.unit)||d.originalUnit||''; var val=(d.canonical&&d.canonical.value!=null)?d.canonical.value:d.originalValue; return (d.rawLabel||'dato')+': '+val+' '+u; }).join('; ');
+    obs=obs.slice().sort(function(a,b){ return String((b.data&&b.data.measuredAt)||b.confirmedAt||'').localeCompare(String((a.data&&a.data.measuredAt)||a.confirmedAt||'')); }).slice(0, maxItems||8);
+    return obs.map(function(r){
+      var d=r.data||{};
+      var u=(d.canonical&&d.canonical.unit)||d.originalUnit||'';
+      var val=(d.canonical&&d.canonical.value!=null)?d.canonical.value:d.originalValue;
+      var when=d.measuredAt?(' (medido '+d.measuredAt+')'):' (fecha de medición desconocida)';
+      var how=d.method?(' ['+d.method+']'):'';
+      return (d.metric&&d.metric!=='unknown'?d.metric:(d.rawLabel||'dato'))+': '+val+' '+u+when+how;
+    }).join('; ');
+  }catch(e){ return ''; }
+}
+// Confirmed clinical restrictions/flags the AI must respect (e.g. observations the
+// user tagged as a limitation). Kept explicit and separate from trends.
+function _confirmedRestrictions(){
+  if(!_fc2Ready()) return '';
+  try{
+    var obs=fc2.repo.listByKind('observation').filter(function(r){ var d=r.data||{}; return (r.id||'').indexOf('obs_')===0 && (d.isRestriction || d.metric==='restriction'); });
+    return obs.map(function(r){ var d=r.data||{}; return _san ? _san(String(d.rawLabel||d.originalValue||'')) : String(d.rawLabel||''); }).filter(Boolean).join('; ');
+  }catch(e){ return ''; }
+}
+
+// Active GLP-1 treatment context for AI prompts (medication, week, duration).
+// Non-identifying; user-confirmed. Empty string when there is no active episode.
+function _treatmentContext(){
+  if(!_fc2Ready()) return '';
+  try{
+    var eps=fc2.repo.listByKind('glp1_episode').slice().sort(function(a,b){return String(b.data.startDate).localeCompare(String(a.data.startDate));});
+    var ep=eps[0]; if(!ep) return '';
+    var v=fc2.lib.glp1.describeEpisode(ep);
+    var startD=new Date(v.startDate); var wk=isNaN(startD)?null:(Math.floor((Date.now()-startD.getTime())/604800000)+1);
+    var parts=[];
+    if(v.medicationName) parts.push('medicación: '+v.medicationName);
+    if(wk!=null) parts.push('semana '+wk+(v.durationWeeks!=null?(' de '+v.durationWeeks):''));
+    if(v.goal&&v.goal.note) parts.push('meta declarada: '+v.goal.note);
+    return parts.join(', ');
   }catch(e){ return ''; }
 }
 
@@ -6748,8 +7063,11 @@ function renderHealth(){
 
   if(ep){
     var v=L.glp1.describeEpisode(ep);
-    var startD=new Date(v.startDate); var weeksElapsed=isNaN(startD)?0:Math.floor((Date.now()-startD.getTime())/604800000);
-    var weekLabel = v.durationWeeks!=null ? ('Semana '+(weeksElapsed+1)+' de '+v.durationWeeks) : ('Semana '+(weeksElapsed+1));
+    var startD=new Date(v.startDate); var weeksElapsed=isNaN(startD)?0:Math.max(0,Math.floor((Date.now()-startD.getTime())/604800000));
+    var _exceeded = v.durationWeeks!=null && (weeksElapsed+1) > v.durationWeeks;
+    var weekLabel = v.durationWeeks!=null
+      ? ('Semana '+(weeksElapsed+1)+' de '+v.durationWeeks + (_exceeded?' · duración estimada superada':''))
+      : ('Semana '+(weeksElapsed+1)+' · sin duración definida');
     html += '<article class="episode">'
       +'<div class="episode-title"><h2>'+weekLabel+'</h2><span class="tag neutral">En seguimiento</span></div>'
       +_episodeMeter(weeksElapsed, v.durationWeeks)
@@ -6769,9 +7087,11 @@ function renderHealth(){
 
   var wl=(load('weightLog',[])||[]);
   var pts=wl.map(function(e){return {date:e.date, kg:e.weight, src:'manual'};}).filter(function(p){return typeof p.kg==='number'&&p.date;});
-  // Merge confirmed weight observations from documents (e.g. BIA scales / labs).
+  // Merge confirmed body-weight observations from documents (e.g. BIA scales / labs).
+  var _undatedW=0;
   try{
     _confirmedWeightPoints().forEach(function(o){ pts.push(o); });
+    _undatedW=_confirmedWeightUndated();
   }catch(e){}
   pts=pts.sort(function(a,b){return new Date(a.date)-new Date(b.date);});
   html += '<div class="section"><div class="section-head"><h2>Composición corporal</h2></div>';
@@ -6781,9 +7101,10 @@ function renderHealth(){
       +'<div class="weight-head"><div><p class="eyebrow">Peso observado</p><div class="weight-value"><span class="num num-xl">'+String(lastP.kg).replace('.',',')+'</span><span class="unit">kg</span></div><p class="caption">'+_dlabel(lastP.date)+' · Medido</p></div><span class="tag">'+pts.length+' control'+(pts.length===1?'':'es')+'</span></div>'
       +_weightChart(pts)
       +'<div class="chart-foot"><span class="secondary">Valores medidos · sin proyección</span></div>'
+      +(_undatedW>0?'<p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:6px">'+_undatedW+' medición(es) de peso confirmada(s) sin fecha de medición no se muestran en la línea de tiempo (no se usa la fecha de confirmación en su lugar).</p>':'')
       +'</article>';
   } else {
-    html += '<div class="notice">Registra al menos una medición de peso para ver tu progreso observado. No se inventan tendencias.</div>';
+    html += '<div class="notice">Registra al menos una medición de peso para ver tu progreso observado. No se inventan tendencias.'+(_undatedW>0?' ('+_undatedW+' medición(es) confirmada(s) sin fecha de medición no se grafican.)':'')+'</div>';
   }
   html += '</div>';
 
@@ -6912,12 +7233,24 @@ function renderExtractionResult(ex){
   var res=document.getElementById('docs-result'); if(!res) return;
   var props=window._pendingExtraction||[];
   if(!props.length){ res.innerHTML='<div style="color:var(--text3);padding:12px 0">No se encontraron valores con cita verificable. '+(ex.limitations?_esc(ex.limitations):'')+'</div>'; return; }
+  var METRIC_ES={body_weight:'Peso corporal',fat_mass:'Masa grasa',fat_percent:'% grasa',skeletal_muscle_mass:'Músculo esquelético',muscle_mass:'Masa muscular',lean_mass:'Masa magra',bone_mass:'Masa ósea',visceral_fat:'Grasa visceral',body_water:'Agua corporal',bmi:'IMC',waist:'Cintura',height:'Altura',unknown:'Sin clasificar'};
   var rows=props.map(function(p,i){
     var d=p.data; var canon=d.canonical?(' → '+d.canonical.value+' '+d.canonical.unit):'';
-    return '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border)">'
+    var metricLbl=METRIC_ES[d.metric]||d.metric||'Sin clasificar';
+    var meta=[];
+    meta.push(d.measuredAt?('medido '+_esc(d.measuredAt)):'sin fecha de medición');
+    if(d.method) meta.push(_esc(d.method));
+    if(d.sourceRef&&d.sourceRef.page!=null) meta.push('pág. '+_esc(String(d.sourceRef.page)));
+    meta.push('confianza '+_esc(d.confidence||''));
+    return '<div style="padding:10px 0;border-bottom:1px solid var(--border)">'
+      +'<label style="display:flex;gap:10px;align-items:flex-start">'
       +'<input type="checkbox" class="ext-chk" data-i="'+i+'" checked style="margin-top:3px">'
       +'<div style="flex:1"><div style="font-weight:700;font-size:14px">'+_esc(d.rawLabel)+': '+_esc(String(d.originalValue))+' '+_esc(d.originalUnit||'')+canon+'</div>'
-      +'<div style="font-size:11px;color:var(--text3)">cita: "'+_esc((d.sourceRef&&d.sourceRef.quote)||'')+'" · confianza: '+_esc(d.confidence||'')+'</div></div></label>';
+      +'<div style="font-size:11px;color:var(--accent-secondary);font-weight:700;margin-top:2px">'+_esc(metricLbl)+'</div>'
+      +'<div style="font-size:11px;color:var(--text3)">'+meta.join(' · ')+'</div>'
+      +'<div style="font-size:11px;color:var(--text3)">cita: "'+_esc((d.sourceRef&&d.sourceRef.quote)||'')+'"</div></div></label>'
+      +'<label style="display:flex;gap:8px;align-items:center;margin-top:6px;padding-left:28px;font-size:11px;color:var(--text3)"><input type="checkbox" class="ext-restrict" data-i="'+i+'"> Marcar como restricción clínica (la IA debe respetarla)</label>'
+      +'</div>';
   }).join('');
   res.innerHTML='<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px">'
     +'<div style="font-weight:800;margin-bottom:6px">Revisa y confirma</div>'
@@ -6930,7 +7263,9 @@ function renderExtractionResult(ex){
 async function docsConfirm(){
   if(!_fc2Ready()||fc2.recovery){ showToast('Almacenamiento no disponible'); return; }
   var props=window._pendingExtraction||[];
-  var sel=[]; document.querySelectorAll('.ext-chk').forEach(function(c){ if(c.checked){ var i=parseInt(c.getAttribute('data-i'),10); if(props[i]) sel.push(props[i]); } });
+  // Apply restriction flags chosen by the user before confirming.
+  var restrict={}; document.querySelectorAll('.ext-restrict').forEach(function(c){ if(c.checked) restrict[parseInt(c.getAttribute('data-i'),10)]=true; });
+  var sel=[]; document.querySelectorAll('.ext-chk').forEach(function(c){ if(c.checked){ var i=parseInt(c.getAttribute('data-i'),10); if(props[i]){ if(restrict[i] && props[i].data){ props[i].data.isRestriction=true; } sel.push(props[i]); } } });
   if(!sel.length){ showToast('No seleccionaste nada'); return; }
   try{
     await fc2.lib.ingestion.confirmObservations(fc2.repo, sel);

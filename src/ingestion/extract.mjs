@@ -11,15 +11,73 @@ import { makeRecord, Kind, Source, Status, canonicalizeMass, canonicalizeLength 
 
 export const EXTRACTION_SCHEMA_HINT = JSON.stringify({
   documentType: 'string',
-  documentMetadata: { datePrinted: 'string|null', lab: 'string|null' },
+  documentMetadata: { datePrinted: 'string|null', lab: 'string|null', method: 'string|null' },
   observations: [{
     rawLabel: 'string', originalValue: 'string|number|null', valueType: 'number|range|qualitative|text',
     originalUnit: 'string|null', rangeRaw: 'string|null',
+    measuredAt: 'string|null (the date THIS value was measured, if printed next to it; never guess)',
+    method: 'string|null (e.g. BIA, DEXA, lab assay — only if stated)',
     source: { page: 'number|null', quote: 'string (verbatim from the document)' },
     extractionStatus: 'ok|ambiguous|unreadable', confidence: 'high|medium|low',
   }],
   proposedProfileUpdates: [], unparsedItems: ['string'], limitations: 'string',
 }, null, 0);
+
+// ── Metric identity ─────────────────────────────────────────────────────────
+// Body-composition metrics share units (kg, %). They MUST be distinguished by
+// what they measure, never by unit alone — otherwise fat mass, muscle mass and
+// body weight (all kg) collapse into one series. Classification is by label
+// semantics; order matters (specific before generic). 'unknown' is explicit.
+export const Metric = Object.freeze({
+  BODY_WEIGHT: 'body_weight',
+  FAT_MASS: 'fat_mass',
+  FAT_PERCENT: 'fat_percent',
+  SKELETAL_MUSCLE_MASS: 'skeletal_muscle_mass',
+  MUSCLE_MASS: 'muscle_mass',
+  LEAN_MASS: 'lean_mass',
+  BONE_MASS: 'bone_mass',
+  VISCERAL_FAT: 'visceral_fat',
+  BODY_WATER: 'body_water',
+  BMI: 'bmi',
+  WAIST: 'waist',
+  HEIGHT: 'height',
+  UNKNOWN: 'unknown',
+});
+
+const METRIC_RULES = [
+  [Metric.FAT_PERCENT,          /(%\s*grasa|grasa\s*%|porcentaje\s+de\s+grasa|body\s*fat\s*%|fat\s*percentage|%\s*body\s*fat|pbf\b)/i],
+  [Metric.VISCERAL_FAT,         /(grasa\s+visceral|visceral\s+fat|vfa\b)/i],
+  [Metric.FAT_MASS,             /(masa\s+grasa|grasa\s+corporal|fat\s+mass|body\s+fat\s+mass|bfm\b)/i],
+  [Metric.SKELETAL_MUSCLE_MASS, /(masa\s+muscular\s+esquel|m[uú]sculo\s+esquel|skeletal\s+muscle|smm\b)/i],
+  [Metric.MUSCLE_MASS,          /(masa\s+muscular|muscle\s+mass)/i],
+  [Metric.LEAN_MASS,            /(masa\s+magra|lean\s+(body\s+)?mass|lbm\b|ffm\b|masa\s+libre\s+de\s+grasa)/i],
+  [Metric.BONE_MASS,            /(masa\s+[oó]sea|bone\s+mass|bmc\b)/i],
+  [Metric.BODY_WATER,          /(agua\s+corporal|total\s+body\s+water|%\s*agua|body\s+water|tbw\b)/i],
+  [Metric.BMI,                  /(\bimc\b|\bbmi\b|[ií]ndice\s+de\s+masa\s+corporal|body\s*mass\s*index)/i],
+  [Metric.WAIST,                /(cintura|per[ií]metro\s+abdominal|waist)/i],
+  [Metric.HEIGHT,               /(\baltura\b|\btalla\b|\bestatura\b|\bheight\b)/i],
+  // Body weight LAST and only when no fat/muscle/lean qualifier is present.
+  [Metric.BODY_WEIGHT,          /(peso\s+corporal|peso\s+actual|body\s*weight|\bpeso\b|\bweight\b|\bmasa\s+corporal\b)/i],
+];
+
+/** Classify a measurement label into a canonical metric identity. */
+export function classifyMetric(rawLabel) {
+  const s = String(rawLabel || '').toLowerCase();
+  for (const [metric, re] of METRIC_RULES) if (re.test(s)) return metric;
+  return Metric.UNKNOWN;
+}
+
+/** The expected canonical dimension for a metric: 'mass'(kg), 'percent', 'length'(cm), 'ratio', or null. */
+export function metricDimension(metric) {
+  switch (metric) {
+    case Metric.BODY_WEIGHT: case Metric.FAT_MASS: case Metric.SKELETAL_MUSCLE_MASS:
+    case Metric.MUSCLE_MASS: case Metric.LEAN_MASS: case Metric.BONE_MASS: return 'mass';
+    case Metric.FAT_PERCENT: case Metric.BODY_WATER: return 'percent';
+    case Metric.WAIST: case Metric.HEIGHT: return 'length';
+    case Metric.BMI: return 'ratio';
+    default: return null;
+  }
+}
 
 const MEDIA = { pdf: 'application/pdf', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
@@ -59,10 +117,23 @@ const OBS_SPEC = {
  * quote or a label are rejected into `unparsed` (not silently accepted). All
  * text is sanitized; document content is treated as data, never instructions.
  */
+/** Keep only a plausible ISO-ish date string (YYYY-MM-DD...), else null. Never invents one. */
+function cleanDate(s) {
+  if (s == null) return null;
+  const t = String(s).trim();
+  return /^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(t) ? t.slice(0, 10) : null;
+}
+
 export function parseExtraction(text) {
   const obj = parseModelJson(text);
+  const dm = obj.documentMetadata || {};
   const out = {
     documentType: sanitizeText(obj.documentType || 'unknown'),
+    documentMetadata: {
+      datePrinted: cleanDate(dm.datePrinted),
+      lab: dm.lab ? sanitizeText(dm.lab) : null,
+      method: dm.method ? sanitizeText(dm.method) : null,
+    },
     limitations: sanitizeText(Array.isArray(obj.limitations) ? obj.limitations.join('; ') : (obj.limitations || '')),
     observations: [],
     unparsed: Array.isArray(obj.unparsedItems) ? obj.unparsedItems.map(sanitizeText) : [],
@@ -74,10 +145,13 @@ export function parseExtraction(text) {
     try { assertShape(raw, OBS_SPEC); } catch { out.unparsed.push(sanitizeText(JSON.stringify(raw))); continue; }
     out.observations.push({
       rawLabel: sanitizeText(raw.rawLabel),
+      metric: classifyMetric(raw.rawLabel),
       originalValue: typeof raw.originalValue === 'number' ? raw.originalValue : sanitizeText(raw.originalValue ?? ''),
       valueType: raw.valueType || 'text',
       originalUnit: raw.originalUnit ? sanitizeText(raw.originalUnit) : null,
       rangeRaw: raw.rangeRaw ? sanitizeText(raw.rangeRaw) : null,
+      measuredAt: cleanDate(raw.measuredAt) || out.documentMetadata.datePrinted || null,
+      method: raw.method ? sanitizeText(raw.method) : (out.documentMetadata.method || null),
       source: { page: Number.isFinite(raw.source.page) ? raw.source.page : null, quote: sanitizeText(quote) },
       extractionStatus: raw.extractionStatus || 'ok',
       confidence: ['high', 'medium', 'low'].includes(raw.confidence) ? raw.confidence : 'low',
@@ -90,23 +164,35 @@ export function parseExtraction(text) {
  * Map accepted extraction items to PROPOSED canonical records (status PENDING).
  * Nothing is persisted here — the user confirms first.
  */
-export function toProposedRecords(extraction) {
+export function toProposedRecords(extraction, { documentId = null } = {}) {
+  const docType = extraction.documentType || 'unknown';
+  const docId = documentId || `doc_${docType}_${(extraction.documentMetadata?.datePrinted) || 'nodate'}`;
   return (extraction.observations || []).map((o) => {
     let canonical = null;
     if (o.valueType === 'number' && o.originalUnit != null) {
-      canonical = canonicalizeMass(o.originalValue, o.originalUnit) || canonicalizeLength(o.originalValue, o.originalUnit) || null;
+      // Canonicalize only within the metric's own dimension, so a kg value is never
+      // coerced into a length etc. Percent/ratio metrics keep their original value.
+      const dim = metricDimension(o.metric);
+      if (dim === 'mass') canonical = canonicalizeMass(o.originalValue, o.originalUnit);
+      else if (dim === 'length') canonical = canonicalizeLength(o.originalValue, o.originalUnit);
+      else if (dim == null) canonical = canonicalizeMass(o.originalValue, o.originalUnit) || canonicalizeLength(o.originalValue, o.originalUnit) || null;
     }
-    return makeRecord(Kind.OBSERVATION, `obs_pending_${o.rawLabel}_${o.source.quote}`.slice(0, 120).replace(/\s+/g, '_'), {
+    return makeRecord(Kind.OBSERVATION, `obs_pending_${o.metric}_${o.rawLabel}_${o.source.quote}`.slice(0, 120).replace(/\s+/g, '_'), {
       rawLabel: o.rawLabel,
+      metric: o.metric,                            // semantic identity (NOT inferred from unit)
       originalValue: o.originalValue,
       originalUnit: o.originalUnit,
       valueType: o.valueType,
       rangeRaw: o.rangeRaw,
       canonical,                                   // null when unit unknown/incompatible (NOT fabricated)
-      sourceRef: o.source,
+      measuredAt: o.measuredAt || null,            // the date the value was measured (never the confirmation date)
+      method: o.method || null,                    // measurement method, if stated (BIA/DEXA/lab)
+      sourceDocumentId: docId,                     // which document this came from
+      documentType: docType,
+      sourceRef: o.source,                         // evidence location: page + verbatim quote
       confidence: o.confidence,
       status: Status.PENDING,                      // awaiting user confirmation
-    }, { source: Source.IMPORT });
+    }, { source: Source.IMPORT, date: o.measuredAt || null });
   });
 }
 
@@ -120,6 +206,8 @@ export async function confirmObservations(repo, proposedRecords, { status = Stat
     const rec = structuredClone(r);
     rec.id = rec.id.replace('obs_pending_', 'obs_');
     rec.data.status = status;
+    // Confirmation time is recorded SEPARATELY and never overwrites the measurement
+    // date (rec.date / rec.data.measuredAt), so a chart or the AI can tell them apart.
     rec.confirmedAt = new Date().toISOString();
     return rec;
   });
