@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { MemoryKV } from '../src/storage/kv.mjs';
 import { Repository } from '../src/storage/repository.mjs';
 import { Kind, Status } from '../src/domain/records.mjs';
-import { buildExtractionRequest, parseExtraction, toProposedRecords, confirmObservations, EXTRACTION_SCHEMA_HINT } from '../src/ingestion/extract.mjs';
+import { buildExtractionRequest, parseExtraction, toProposedRecords, confirmObservations, classifyMetric, metricDimension, Metric, EXTRACTION_SCHEMA_HINT } from '../src/ingestion/extract.mjs';
 
 const b64 = Buffer.from('fake').toString('base64');
 async function freshRepo() { return new Repository(new MemoryKV(), 'pw').init(); }
@@ -98,4 +98,110 @@ test('proposed records are NOT persisted until confirmed; confirm promotes + sta
 
 test('schema hint is valid JSON text', () => {
   assert.doesNotThrow(() => JSON.parse(EXTRACTION_SCHEMA_HINT));
+});
+
+// ─────────── A2: metric identity (semantic, never by shared unit) ───────────
+
+test('classifyMetric distinguishes same-unit body-composition metrics', () => {
+  assert.equal(classifyMetric('Peso corporal'), Metric.BODY_WEIGHT);
+  assert.equal(classifyMetric('Peso actual'), Metric.BODY_WEIGHT);
+  assert.equal(classifyMetric('Weight'), Metric.BODY_WEIGHT);
+  assert.equal(classifyMetric('Masa grasa'), Metric.FAT_MASS);
+  assert.equal(classifyMetric('Fat mass'), Metric.FAT_MASS);
+  assert.equal(classifyMetric('Masa muscular esquelética'), Metric.SKELETAL_MUSCLE_MASS);
+  assert.equal(classifyMetric('Skeletal muscle mass'), Metric.SKELETAL_MUSCLE_MASS);
+  assert.equal(classifyMetric('Masa muscular'), Metric.MUSCLE_MASS);
+  assert.equal(classifyMetric('Masa magra'), Metric.LEAN_MASS);
+  assert.equal(classifyMetric('% grasa corporal'), Metric.FAT_PERCENT);
+  assert.equal(classifyMetric('Grasa visceral'), Metric.VISCERAL_FAT);
+  assert.equal(classifyMetric('IMC'), Metric.BMI);
+  assert.equal(classifyMetric('Cintura'), Metric.WAIST);
+  assert.equal(classifyMetric('Altura'), Metric.HEIGHT);
+  assert.equal(classifyMetric('Hemoglobina glicosilada'), Metric.UNKNOWN); // unrelated lab value
+});
+
+test('metricDimension groups masses together but keeps weight distinct identity', () => {
+  assert.equal(metricDimension(Metric.BODY_WEIGHT), 'mass');
+  assert.equal(metricDimension(Metric.FAT_MASS), 'mass');
+  assert.equal(metricDimension(Metric.SKELETAL_MUSCLE_MASS), 'mass');
+  assert.equal(metricDimension(Metric.FAT_PERCENT), 'percent');
+  assert.equal(metricDimension(Metric.HEIGHT), 'length');
+  assert.equal(metricDimension(Metric.BMI), 'ratio');
+  assert.equal(metricDimension(Metric.UNKNOWN), null);
+  // body weight and fat mass share a dimension (kg) yet are different identities
+  assert.notEqual(Metric.BODY_WEIGHT, Metric.FAT_MASS);
+});
+
+test('full body-composition report: each kg metric keeps its own identity (regression)', () => {
+  // A BIA scale report where weight, fat mass and skeletal muscle mass are ALL in kg.
+  const resp = JSON.stringify({
+    documentType: 'body_composition',
+    documentMetadata: { datePrinted: '2025-12-01', lab: 'InBody', method: 'BIA' },
+    observations: [
+      { rawLabel: 'Peso corporal', originalValue: 86.0, valueType: 'number', originalUnit: 'kg', measuredAt: '2025-12-01', method: 'BIA', source: { page: 1, quote: 'Peso 86.0 kg' }, extractionStatus: 'ok', confidence: 'high' },
+      { rawLabel: 'Masa grasa', originalValue: 22.4, valueType: 'number', originalUnit: 'kg', measuredAt: '2025-12-01', method: 'BIA', source: { page: 1, quote: 'Masa grasa 22.4 kg' }, extractionStatus: 'ok', confidence: 'high' },
+      { rawLabel: 'Masa muscular esquelética', originalValue: 34.1, valueType: 'number', originalUnit: 'kg', measuredAt: '2025-12-01', method: 'BIA', source: { page: 1, quote: 'SMM 34.1 kg' }, extractionStatus: 'ok', confidence: 'high' },
+      { rawLabel: '% grasa corporal', originalValue: 26.0, valueType: 'number', originalUnit: '%', measuredAt: '2025-12-01', method: 'BIA', source: { page: 1, quote: 'PBF 26.0 %' }, extractionStatus: 'ok', confidence: 'high' },
+    ],
+  });
+  const recs = toProposedRecords(parseExtraction(resp));
+  const byMetric = {}; recs.forEach(r => { byMetric[r.data.metric] = r; });
+  // Exactly one body-weight record; fat/muscle are NOT body weight.
+  assert.equal(recs.filter(r => r.data.metric === Metric.BODY_WEIGHT).length, 1);
+  assert.equal(byMetric[Metric.BODY_WEIGHT].data.originalValue, 86.0);
+  assert.equal(byMetric[Metric.FAT_MASS].data.originalValue, 22.4);
+  assert.equal(byMetric[Metric.SKELETAL_MUSCLE_MASS].data.originalValue, 34.1);
+  // Masses canonicalize to kg; percent keeps original value, not coerced to mass.
+  assert.equal(byMetric[Metric.BODY_WEIGHT].data.canonical.unit, 'kg');
+  assert.equal(byMetric[Metric.FAT_MASS].data.canonical.unit, 'kg');
+  assert.equal(byMetric[Metric.FAT_PERCENT].data.canonical, null);
+});
+
+// ─────────── A4: measurement metadata is preserved, never fabricated ───────────
+
+test('toProposedRecords preserves measurement metadata (date/method/source/evidence)', () => {
+  const resp = JSON.stringify({
+    documentType: 'body_composition',
+    documentMetadata: { datePrinted: '2025-12-01', method: 'BIA' },
+    observations: [
+      { rawLabel: 'Peso corporal', originalValue: 86, valueType: 'number', originalUnit: 'kg', measuredAt: '2025-11-28', method: 'BIA', source: { page: 2, quote: 'Peso 86 kg' }, extractionStatus: 'ok', confidence: 'high' },
+    ],
+  });
+  const rec = toProposedRecords(parseExtraction(resp))[0];
+  assert.equal(rec.data.metric, Metric.BODY_WEIGHT);
+  assert.equal(rec.data.measuredAt, '2025-11-28');           // measurement date kept
+  assert.equal(rec.date, '2025-11-28');                      // record date = measurement date
+  assert.equal(rec.data.method, 'BIA');                      // method kept
+  assert.equal(rec.data.originalUnit, 'kg');                 // original unit kept
+  assert.ok(rec.data.sourceDocumentId.startsWith('doc_'));   // document identity kept
+  assert.equal(rec.data.documentType, 'body_composition');
+  assert.deepEqual(rec.data.sourceRef, { page: 2, quote: 'Peso 86 kg' }); // evidence kept
+});
+
+test('toProposedRecords NEVER invents a measurement date when absent', () => {
+  const resp = JSON.stringify({
+    observations: [
+      { rawLabel: 'Peso', originalValue: 80, valueType: 'number', originalUnit: 'kg', source: { page: 1, quote: 'Peso 80 kg' }, extractionStatus: 'ok', confidence: 'high' },
+    ],
+  });
+  const rec = toProposedRecords(parseExtraction(resp))[0];
+  assert.equal(rec.data.measuredAt, null);                   // not fabricated
+  assert.equal(rec.date, null);
+});
+
+test('confirmObservations stamps confirmedAt WITHOUT overwriting the measurement date', async () => {
+  const repo = await freshRepo();
+  const resp = JSON.stringify({
+    documentType: 'body_composition',
+    observations: [
+      { rawLabel: 'Peso corporal', originalValue: 86, valueType: 'number', originalUnit: 'kg', measuredAt: '2025-11-28', source: { page: 1, quote: 'Peso 86 kg' }, extractionStatus: 'ok', confidence: 'high' },
+    ],
+  });
+  const proposed = toProposedRecords(parseExtraction(resp));
+  const confirmed = await confirmObservations(repo, proposed);
+  const rec = confirmed[0];
+  assert.ok(rec.confirmedAt);                                // confirmation time recorded
+  assert.equal(rec.data.measuredAt, '2025-11-28');           // measurement date untouched
+  assert.equal(rec.date, '2025-11-28');
+  assert.notEqual(rec.confirmedAt.slice(0, 10), rec.data.measuredAt); // they are distinct fields
 });

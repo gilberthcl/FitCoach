@@ -16,10 +16,35 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release signing is OWNER-CUSTODY. No keystore or password is committed. The
+    // config activates only when the owner supplies keystore.properties (git-ignored)
+    // or the equivalent FITCOACH_* environment variables; otherwise release builds
+    // stay unsigned/debug and CI never needs secrets. See docs/RELEASE_SIGNING.md.
+    signingConfigs {
+        release {
+            def props = new Properties()
+            def propFile = rootProject.file('keystore.properties')
+            if (propFile.exists()) { propFile.withInputStream { props.load(it) } }
+            def storePath = props.getProperty('storeFile') ?: System.getenv('FITCOACH_KEYSTORE')
+            def storePass = props.getProperty('storePassword') ?: System.getenv('FITCOACH_KEYSTORE_PASSWORD')
+            def alias     = props.getProperty('keyAlias') ?: System.getenv('FITCOACH_KEY_ALIAS')
+            def keyPass   = props.getProperty('keyPassword') ?: System.getenv('FITCOACH_KEY_PASSWORD')
+            if (storePath && file(storePath).exists() && storePass && alias && keyPass) {
+                storeFile file(storePath)
+                storePassword storePass
+                keyAlias alias
+                keyPassword keyPass
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Use the release signing config only if the owner's keystore was provided.
+            if (android.signingConfigs.release.storeFile != null) {
+                signingConfig android.signingConfigs.release
+            }
         }
     }
 }

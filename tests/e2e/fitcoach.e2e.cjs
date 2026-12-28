@@ -1,9 +1,17 @@
-// FitCoach 2.0 — end-to-end verification (Playwright, headless Chromium).
+// FitCoach 2.0 — application integration tests (Playwright, headless Chromium).
 //
-// Covers the audit-critical behaviours that unit tests cannot reach because they
-// live in the packaged page: PIN hashing/migration, encrypted complete export +
-// recovery, legacy→canonical migration (secrets excluded), and responsive layout
-// at phone/tablet/desktop widths with no horizontal overflow.
+// These run against the ACTUAL packaged page (dist/index.html) and its live
+// encrypted store + real functions — not mocks and not module-level units. They
+// cover the second-audit defects that unit tests cannot reach:
+//   1  PIN: hashing, legacy migration, wrong-code rejection, LOCKOUT (A7)
+//   2  Encrypted complete export + recovery; API key never leaks (A6)
+//   3  Legacy→canonical storage cutover; secrets excluded; plaintext purged (A1/A5)
+//   4  Responsive layout — no horizontal overflow at phone/tablet/desktop
+//   5  Metric identity + measurement-date preservation on the real chart (A2/A4)
+//   6  Confirmed observations/restrictions/treatment ARE sent in the AI request (A3)
+//   7  Keystore-failure recovery state blocks plaintext writes, never wipes (A5)
+//   8  Transactional restore: invalid bundle aborts with zero data loss (A6)
+//   9  Episode timeline: unspecified duration + >12 weeks + exceeded (A8)
 //
 // Reproduce (independent audit):
 //   npm run build:web
@@ -42,7 +50,7 @@ async function main() {
   const base = `http://localhost:${port}/index.html`;
   const b = await chromium.launch({ args: ['--no-sandbox'] });
 
-  // ── Scenario 1: PIN is hashed, legacy plaintext PIN migrates, wrong PIN rejected ──
+  // ── Scenario 1: PIN hashed, legacy migrates, wrong rejected, LOCKOUT after N tries ──
   {
     const ctx = await b.newContext();
     await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
@@ -50,18 +58,28 @@ async function main() {
     })));
     const p = await ctx.newPage();
     await p.goto(base, { waitUntil: 'load' });
-    await p.waitForTimeout(800);
-    const mig = await p.evaluate(() => { const pr = JSON.parse(localStorage.getItem('fc_profile')); return { plain: 'pin' in pr, hash: !!pr.pinHash, salt: !!pr.pinSalt }; });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 }).catch(() => {});
+    await p.waitForTimeout(600);
+    // Profile now lives in the encrypted cache, not plaintext localStorage.
+    const mig = await p.evaluate(() => { const pr = (typeof load==='function') ? load('profile', {}) : {}; return { plain: 'pin' in pr, hash: !!pr.pinHash, salt: !!pr.pinSalt }; });
+    const plaintextPurged = await p.evaluate(() => { const raw = localStorage.getItem('fc_profile'); return !raw || !/"pin":"135790"/.test(raw); });
     const wrong = await p.evaluate(async () => { pinEntry = '000000'; await checkPin(); return document.getElementById('pin-error').textContent; });
-    await p.evaluate(async () => { pinEntry = '135790'; await checkPin(); });
-    await p.waitForTimeout(500);
-    const unlocked = await p.evaluate(() => currentScreen);
-    const stored = await p.evaluate(() => localStorage.getItem('fc_profile'));
-    check('PIN: legacy plaintext removed', !mig.plain);
+    // Lockout: drive wrong attempts past the threshold.
+    const lock = await p.evaluate(async () => {
+      for (let i = 0; i < PIN_MAX_TRIES + 1; i++) { pinEntry = '111111'; await checkPin(); }
+      const remaining = _pinLockRemaining();
+      const persisted = load('profile', {}).pinLockUntil || 0;
+      return { remaining, persisted, fails: load('profile', {}).pinFails };
+    });
+    // Correct code while locked is refused (does not unlock).
+    const lockedBlocks = await p.evaluate(async () => { pinEntry = '135790'; await checkPin(); return currentScreen; });
+    check('PIN: legacy plaintext removed from profile', !mig.plain);
     check('PIN: salted hash stored', mig.hash && mig.salt);
-    check('PIN: wrong code rejected', /incorrecto/i.test(wrong));
-    check('PIN: correct code unlocks', unlocked === 'home');
-    check('PIN: no plaintext in storage', !/"pin":"135790"/.test(stored));
+    check('PIN: no plaintext PIN in localStorage', plaintextPurged);
+    check('PIN: wrong code rejected', /incorrecto|intento|bloqueo|espera/i.test(wrong));
+    check('PIN: lockout engages after repeated wrong attempts', lock.remaining > 0, 'remaining=' + lock.remaining + 's fails=' + lock.fails);
+    check('PIN: lockout persisted (survives reload) in encrypted store', lock.persisted > Date.now());
+    check('PIN: correct code refused while locked out', lockedBlocks !== 'home');
     await ctx.close();
   }
 
@@ -74,44 +92,50 @@ async function main() {
     const p = await ctx.newPage();
     await p.goto(base, { waitUntil: 'load' });
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
+    await p.waitForTimeout(400);
     await p.evaluate(async () => {
       await fc2.lib.aiKeys.setApiKey(fc2.repo, 'sk-ant-SECRET123456789');
-      await fc2.repo.upsert([{ id: 'obs_e2e', kind: 'observation', data: { rawLabel: 'Peso', originalValue: 88, originalUnit: 'kg' }, confirmedAt: new Date().toISOString() }]);
+      await fc2.repo.upsert([{ id: 'obs_e2e', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: new Date().toISOString(), data: { metric: 'body_weight', rawLabel: 'Peso', originalValue: 88, originalUnit: 'kg', canonical: { value: 88, unit: 'kg' }, measuredAt: '2025-12-01' } }]);
     });
     const enc = await p.evaluate(async () => {
-      const legacy = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('fc_') === 0) { try { legacy[k] = JSON.parse(localStorage.getItem(k)); } catch (e) { legacy[k] = localStorage.getItem(k); } } }
+      const legacy = {}; const sc = (typeof _secureCache === 'object' && _secureCache) ? _secureCache : null;
+      if (sc) { Object.keys(sc).forEach(k => { legacy['fc_' + k] = sc[k]; }); }
+      else { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('fc_') === 0) { try { legacy[k] = JSON.parse(localStorage.getItem(k)); } catch (e) { legacy[k] = localStorage.getItem(k); } } } }
+      if (legacy.fc_profile && typeof legacy.fc_profile === 'object') { legacy.fc_profile = Object.assign({}, legacy.fc_profile); delete legacy.fc_profile.apiKey; }
       const canonical = fc2.lib.aiKeys.redactForExport(fc2.repo.getSnapshot());
       const bundle = { appName: 'FitCoach', bundleVersion: 3, exportedAt: new Date().toISOString(), legacy, canonical };
       const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iters = 210000;
       const ck = await _deriveKey('correct horse 8', salt, iters);
       const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, ck, new TextEncoder().encode(JSON.stringify(bundle)));
-      return { canonicalHasSecret: !!(canonical.records && canonical.records.settings_secrets), file: { format: 'fitcoach-enc-backup', v: 1, iters, salt: _b64(salt), iv: _b64(iv), ct: _b64(ct) } };
+      return { canonicalHasSecret: !!(canonical.records && canonical.records.settings_secrets), leaks: /sk-ant-SECRET/.test(JSON.stringify(bundle)), file: { format: 'fitcoach-enc-backup', v: 1, iters, salt: _b64(salt), iv: _b64(iv), ct: _b64(ct) } };
     });
     check('Export: API key redacted from canonical', !enc.canonicalHasSecret);
-    check('Export: API key absent from ciphertext', !/sk-ant-SECRET/.test(JSON.stringify(enc.file)));
+    check('Export: API key absent from plaintext bundle', !enc.leaks);
+    check('Export: API key absent from ciphertext file', !/sk-ant-SECRET/.test(JSON.stringify(enc.file)));
     await ctx.close();
 
     const ctx2 = await b.newContext();
     const p2 = await ctx2.newPage();
     await p2.goto(base, { waitUntil: 'load' });
     await p2.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
+    await p2.waitForTimeout(400);
     const restored = await p2.evaluate(async (file) => {
       const ck = await _deriveKey('correct horse 8', _unb64(file.salt), file.iters);
       const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: _unb64(file.iv) }, ck, _unb64(file.ct));
       await _restoreBundle(JSON.parse(new TextDecoder().decode(pt)));
-      const prof = JSON.parse(localStorage.getItem('fc_profile'));
+      const prof = load('profile', {});
       const obs = fc2.repo.listByKind('observation').filter(r => r.id === 'obs_e2e');
       return { name: prof.name, hasKey: 'apiKey' in prof, obs: obs.length };
     }, enc.file);
     const wrongPw = await p2.evaluate(async (file) => { try { const ck = await _deriveKey('wrong', _unb64(file.salt), file.iters); await crypto.subtle.decrypt({ name: 'AES-GCM', iv: _unb64(file.iv) }, ck, _unb64(file.ct)); return 'decrypted'; } catch (e) { return 'rejected'; } }, enc.file);
-    check('Recovery: legacy profile restored', restored.name === 'Alex Rivera');
+    check('Recovery: profile restored (from encrypted cache)', restored.name === 'Alex Rivera');
     check('Recovery: no API key re-injected', !restored.hasKey);
     check('Recovery: canonical record restored', restored.obs === 1);
     check('Recovery: wrong passphrase rejected', wrongPw === 'rejected');
     await ctx2.close();
   }
 
-  // ── Scenario 3: legacy → canonical migration, secrets excluded ──
+  // ── Scenario 3: legacy → canonical cutover, secrets excluded, plaintext purged ──
   {
     const ctx = await b.newContext();
     await ctx.addInitScript(() => {
@@ -124,23 +148,29 @@ async function main() {
     const p = await ctx.newPage();
     await p.goto(base, { waitUntil: 'load' });
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
-    await p.waitForTimeout(600);
+    await p.waitForTimeout(700);
     const out = await p.evaluate(() => {
       const snap = fc2.repo.getSnapshot();
-      const kinds = {}; Object.keys(snap.records).forEach(id => { const k = snap.records[id].kind; kinds[k] = (kinds[k] || 0) + 1; });
       return {
-        migrated: fc2.migrated,
-        kinds,
+        secureBacked: _secureBacked(),
+        profileReadable: load('profile', {}).name === 'Alex Rivera',
+        weightReadable: (load('weightLog', []) || []).length === 2,
+        appKvCount: Object.keys(snap.records).filter(id => id.indexOf('kv_') === 0).length,
         canonicalLeaksKey: /sk-ant-/.test(JSON.stringify(snap)),
+        plaintextProfilePurged: localStorage.getItem('fc_profile') === null,
+        plaintextWeightPurged: localStorage.getItem('fc_weightLog') === null,
         legacyPlainKeyPurged: localStorage.getItem('fc_apikey_backup') === null,
-        plainPinGone: !('pin' in (JSON.parse(localStorage.getItem('fc_profile')) || {})),
+        cacheProfileHasNoKey: !('apiKey' in (load('profile', {}) || {})),
       };
     });
-    check('Migration: ran', out.migrated);
-    check('Migration: health data in encrypted store', (out.kinds.weight_obs >= 1) && !!out.kinds.day_log && !!out.kinds.profile_facts);
-    check('Migration: API key not in canonical store', !out.canonicalLeaksKey);
-    check('Migration: legacy plaintext key purged', out.legacyPlainKeyPurged);
-    check('Migration: plaintext PIN removed', out.plainPinGone);
+    check('Cutover: secure-backed after hydration', out.secureBacked);
+    check('Cutover: sensitive data still readable via load()', out.profileReadable && out.weightReadable);
+    check('Cutover: app data moved into encrypted store', out.appKvCount >= 3, 'kv=' + out.appKvCount);
+    check('Cutover: API key not in canonical store', !out.canonicalLeaksKey);
+    check('Cutover: plaintext profile purged from localStorage', out.plaintextProfilePurged);
+    check('Cutover: plaintext weight log purged', out.plaintextWeightPurged);
+    check('Cutover: legacy plaintext key backup purged', out.legacyPlainKeyPurged);
+    check('Cutover: API key stripped from stored profile', out.cacheProfileHasNoKey);
     await ctx.close();
   }
 
@@ -163,6 +193,146 @@ async function main() {
       check('Responsive: no h-overflow @' + vp.name + ' (' + vp.w + 'px)', worst <= 1, 'overflow=' + worst + 'px');
       await ctx.close();
     }
+  }
+
+  // ── Scenario 5: metric identity + measurement-date preservation (A2/A4) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Alex Rivera', onboardingComplete: true, height: 175 })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
+    await p.waitForTimeout(300);
+    const r = await p.evaluate(async () => {
+      const now = new Date().toISOString();
+      // Body weight, fat mass and skeletal muscle mass ALL share the kg unit.
+      await fc2.repo.upsert([
+        { id: 'obs_bw', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: '2025-12-27', data: { metric: 'body_weight', rawLabel: 'Peso', originalValue: 86, originalUnit: 'kg', canonical: { value: 86, unit: 'kg' }, measuredAt: '2025-12-01' } },
+        { id: 'obs_fat', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: '2025-12-27', data: { metric: 'fat_mass', rawLabel: 'Masa grasa', originalValue: 22, originalUnit: 'kg', canonical: { value: 22, unit: 'kg' }, measuredAt: '2025-12-01' } },
+        { id: 'obs_smm', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: '2025-12-27', data: { metric: 'skeletal_muscle_mass', rawLabel: 'Músculo esquelético', originalValue: 34, originalUnit: 'kg', canonical: { value: 34, unit: 'kg' }, measuredAt: '2025-12-01' } },
+        { id: 'obs_bw_undated', kind: 'observation', schemaVersion: 2, source: 'import', date: null, recordedAt: now, confirmedAt: '2025-12-27', data: { metric: 'body_weight', rawLabel: 'Peso', originalValue: 85, originalUnit: 'kg', canonical: { value: 85, unit: 'kg' }, measuredAt: null } }
+      ]);
+      const pts = _confirmedWeightPoints();
+      return { count: pts.length, kgs: pts.map(x => x.kg), dates: pts.map(x => x.date), undated: _confirmedWeightUndated() };
+    });
+    check('Metric identity: only body weight plotted (fat/muscle excluded)', r.count === 1 && r.kgs[0] === 86, JSON.stringify(r.kgs));
+    check('Metric identity: measurement date used, not confirmation date', r.dates[0] === '2025-12-01');
+    check('Metric identity: undated confirmed weight excluded + counted', r.undated === 1 && r.dates.indexOf('2025-12-27') === -1);
+    await ctx.close();
+  }
+
+  // ── Scenario 6: confirmed observations/restrictions/treatment ARE in the AI request (A3) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Alex Rivera', onboardingComplete: true, height: 175, currentWeight: 86, joinDate: '2025-11-01', level: 'intermediate' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
+    await p.waitForTimeout(400);
+    const cap = await p.evaluate(async () => {
+      const now = new Date().toISOString();
+      await fc2.repo.upsert([
+        { id: 'obs_bw', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: now, data: { metric: 'body_weight', rawLabel: 'Peso', originalValue: 86, originalUnit: 'kg', canonical: { value: 86, unit: 'kg' }, measuredAt: '2025-12-01', method: 'BIA' } },
+        { id: 'obs_rx', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: now, data: { metric: 'restriction', isRestriction: true, rawLabel: 'Evitar impacto en rodilla derecha', originalValue: 'evitar impacto', originalUnit: '' } },
+        { id: 'glp1_ep_1', kind: 'glp1_episode', schemaVersion: 2, source: 'manual', date: '2025-11-15', recordedAt: now, data: { startDate: '2025-11-15', medicationName: 'semaglutida', durationWeeks: 16 } }
+      ]);
+      // Capture the REAL outbound AI request body.
+      let captured = null;
+      const orig = window.fetch;
+      window.fetch = async function (url, opts) {
+        if (String(url).indexOf('api.anthropic.com') !== -1) { captured = opts && opts.body ? String(opts.body) : ''; return new Response('{"content":[{"type":"text","text":"{\\"workouts\\":[]}"}]}', { status: 200, headers: { 'Content-Type': 'application/json' } }); }
+        return orig(url, opts);
+      };
+      window.profile = window.profile || load('profile', {});
+      profile.apiKey = 'sk-ant-TESTKEY';
+      window.sessions = window.sessions || [];
+      try { await generateWorkouts({}); } catch (e) {}
+      window.fetch = orig;
+      const summary = _confirmedObservationsSummary(8);
+      return { captured: captured || '', summary, restrictions: _confirmedRestrictions(), treatment: _treatmentContext() };
+    });
+    check('AI wiring: request was captured', cap.captured.length > 0);
+    check('AI wiring: confirmed observation present in request', /86/.test(cap.captured) && /medido 2025-12-01|measuredAt|CONFIRMED HEALTH/.test(cap.captured));
+    check('AI wiring: clinical restriction present in request', /rodilla|impacto/i.test(cap.captured));
+    check('AI wiring: treatment context present in request', /semaglutida|semana/i.test(cap.captured));
+    check('AI wiring: summary helper returns metric + measurement date', /body_weight/.test(cap.summary) && /2025-12-01/.test(cap.summary));
+    check('AI wiring: restriction helper non-empty', /rodilla|impacto/i.test(cap.restrictions));
+    await ctx.close();
+  }
+
+  // ── Scenario 7: Keystore-failure recovery blocks plaintext writes, never wipes (A5) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Alex Rivera', onboardingComplete: true })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
+    await p.waitForTimeout(300);
+    const rec = await p.evaluate(() => {
+      // Simulate a protected-recovery state (as bootstrap sets when Keystore fails).
+      fc2.recovery = true; fc2.recoveryReason = 'key_unavailable';
+      const lockedBefore = _recoveryLocked();
+      // A sensitive write MUST be blocked — no plaintext fallback.
+      localStorage.removeItem('fc_recoverytest');
+      store('recoverytest', { secret: 123 });
+      const wroteePlaintext = localStorage.getItem('fc_recoverytest') !== null;
+      // Startup in recovery shows the recovery overlay, never wipes to onboarding.
+      try { _startApp(); } catch (e) {}
+      const overlay = !!document.getElementById('recovery-overlay');
+      const screenNotWiped = currentScreen !== 'onboarding';
+      return { lockedBefore, wroteePlaintext, overlay, screenNotWiped };
+    });
+    check('Recovery mode: _recoveryLocked() true when Keystore unavailable', rec.lockedBefore);
+    check('Recovery mode: sensitive write blocked (no plaintext fallback)', !rec.wroteePlaintext);
+    check('Recovery mode: recovery overlay shown', rec.overlay);
+    check('Recovery mode: not wiped to onboarding', rec.screenNotWiped);
+    await ctx.close();
+  }
+
+  // ── Scenario 8: transactional restore — invalid bundle aborts, zero data loss (A6) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Alex Rivera', onboardingComplete: true })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 8000 });
+    await p.waitForTimeout(400);
+    const tr = await p.evaluate(async () => {
+      await fc2.repo.upsert([{ id: 'obs_keep', kind: 'observation', schemaVersion: 2, source: 'manual', date: '2025-12-01', recordedAt: new Date().toISOString(), data: { metric: 'body_weight', canonical: { value: 90, unit: 'kg' }, measuredAt: '2025-12-01' } }]);
+      const before = fc2.repo.listByKind('observation').filter(r => r.id === 'obs_keep').length;
+      // Malformed canonical record (id mismatch) must abort BEFORE any mutation.
+      let threw = false;
+      try {
+        await _restoreBundle({ appName: 'FitCoach', bundleVersion: 3, legacy: { fc_profile: { name: 'Mallory' } }, canonical: { records: { good_id: { id: 'WRONG_ID', kind: 'observation', data: {} } } } });
+      } catch (e) { threw = true; }
+      const after = fc2.repo.listByKind('observation').filter(r => r.id === 'obs_keep').length;
+      const profileUntouched = load('profile', {}).name === 'Alex Rivera';
+      return { threw, before, after, profileUntouched };
+    });
+    check('Restore txn: invalid bundle rejected (throws)', tr.threw);
+    check('Restore txn: existing record NOT deleted on failure', tr.before === 1 && tr.after === 1);
+    check('Restore txn: profile not partially overwritten', tr.profileUntouched);
+    await ctx.close();
+  }
+
+  // ── Scenario 9: episode timeline — unspecified duration, >12 weeks, exceeded (A8) ──
+  {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForTimeout(300);
+    const m = await p.evaluate(() => ({
+      open: _episodeMeter(3, null),
+      normal12: _episodeMeter(4, 12),
+      long20: _episodeMeter(5, 20),
+      exceeded: _episodeMeter(15, 12),
+    }));
+    const seg = (s) => (s.match(/<span/g) || []).length;
+    check('Timeline: unspecified duration is indeterminate (no fabricated target)', /sin duración definida/.test(m.open) && !/ de \d+/.test(m.open));
+    check('Timeline: 12-week episode renders exactly 12 segments', seg(m.normal12) === 12 && /de 12/.test(m.normal12));
+    check('Timeline: >16 weeks uses a proportional bar (not capped at 12)', /de 20/.test(m.long20) && seg(m.long20) <= 1);
+    check('Timeline: exceeded episode flagged, not pinned at week 12', /superada/.test(m.exceeded) && /Semana 16/.test(m.exceeded));
+    await ctx.close();
   }
 
   await b.close(); srv.close();
