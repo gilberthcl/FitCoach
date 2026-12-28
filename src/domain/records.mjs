@@ -35,6 +35,11 @@ export const Kind = Object.freeze({
   SETTINGS: 'settings',
   EPISODE: 'glp1_episode',
   DOSE: 'glp1_dose',
+  // FitCoach 2.1 — training domain
+  LOCATION: 'training_location',       // a place the user trains (home, condo gym, …)
+  EQUIPMENT: 'equipment_instance',     // one real equipment unit, owner-confirmed
+  PLAN: 'session_plan',                // a generated session (ai|local), immutable snapshot
+  EXECUTION: 'session_execution',      // what was actually done (per-set / per-cardio)
 });
 
 const KNOWN = new Set([Status.MEASURED, Status.REPORTED, Status.ESTIMATED, Status.DERIVED]);
