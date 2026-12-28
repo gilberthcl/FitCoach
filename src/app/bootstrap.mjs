@@ -21,8 +21,24 @@ import * as prompts from '../ai/system-prompt.mjs';
 import * as ingestion from '../ingestion/extract.mjs';
 import * as glp1 from '../glp1/episode.mjs';
 import * as analytics from '../analytics/trend.mjs';
-import * as training from '../training/engine.mjs';
+import * as trainingEngine from '../training/engine.mjs';
+import * as trainingCatalog from '../training/catalog.mjs';
+import * as trainingEquipment from '../training/equipment.mjs';
+import * as trainingSession from '../training/session.mjs';
+import * as trainingPlanner from '../training/planner.mjs';
+import * as trainingInventory from '../training/inventory.mjs';
 import * as nutrition from '../nutrition/review.mjs';
+
+// training keeps the legacy engine exports at the top level (back-compat) and adds
+// the 2.1 modules as sub-namespaces, so the UI can adopt them incrementally.
+const training = {
+  ...trainingEngine,
+  catalog: trainingCatalog,
+  equipment: trainingEquipment,
+  session: trainingSession,
+  planner: trainingPlanner,
+  inventory: trainingInventory,
+};
 
 const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, nutrition };
 

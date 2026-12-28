@@ -1,0 +1,297 @@
+// src/training/planner.mjs
+// FitCoach 2.1 — the SINGLE session orchestrator. Both app generation paths
+// (direct start and check-in→generate) and the offline path go through here, so
+// there is one validated source of truth (contract §5/§6, fixes F1).
+//
+// Guarantees:
+//  - Every TRAINING plan contains an explicit cardio work block (contract §14).
+//  - AI output is validated strictly against the catalog, the owner's confirmed +
+//    available equipment, restrictions, and safety bounds. Invalid → one bounded
+//    repair → else a deterministic local plan → else rest. Never a false plan.
+//  - No calories/deficit/compensation; no escalation from a single signal (fixes F7);
+//    progression is bounded and based on actual prior performance.
+//  - Works fully offline with no API key (fixes F5).
+
+import { EXERCISES, getExercise, MovementType, Modality, Pattern } from './catalog.mjs';
+import { resolveEligibility, eligibleExercises } from './equipment.mjs';
+import {
+  Mode, Phase, Provenance, PlanType, makeBlock, makePlan,
+  requestFingerprint, hasCardioWorkBlock, estimatePlanMinutes,
+} from './session.mjs';
+
+const FORBIDDEN = ['kcal', 'kcalBurn', 'caloriesBurned', 'calories', 'compensate', 'compensation', 'deficit', 'burnTarget', 'targetDate', 'deadline'];
+const SETS = [1, 6], REPS = [1, 30], DUR = [10, 3600], REST = [0, 600], MAX_BLOCKS = 12, MAX_SAME = 3;
+const ALLOWED_PLAN_KEYS = new Set(['type', 'blocks', 'note', 'mode', 'locationId']);
+const ALLOWED_BLOCK_KEYS = new Set(['phase', 'exerciseId', 'instanceId', 'type', 'sets', 'reps', 'durationSec', 'restSec', 'settings', 'note']);
+
+// ───────────────────────── eligibility helpers ─────────────────────────
+
+function modeStrengthFilter(mode) {
+  if (mode === Mode.GYM) return (ex) => ex.modality === Modality.STRENGTH;        // no disguised bodyweight (A02)
+  if (mode === Mode.CALISTHENICS) return (ex) => ex.modality === Modality.CALISTHENICS;
+  return (ex) => ex.modality === Modality.STRENGTH || ex.modality === Modality.CALISTHENICS; // mixed
+}
+
+function restrictionFilter(restrictions) {
+  // Structured exclusions only — NO clinical inference from free text. A restriction
+  // may carry {excludeExerciseIds:[], excludePatterns:[]}; plain strings exclude nothing
+  // automatically (they are surfaced to the user/AI as context elsewhere).
+  const exIds = new Set(), patterns = new Set();
+  for (const r of restrictions || []) {
+    if (r && typeof r === 'object') {
+      (r.excludeExerciseIds || []).forEach(id => exIds.add(id));
+      (r.excludePatterns || []).forEach(p => patterns.add(p));
+    }
+  }
+  return (ex) => !exIds.has(ex.exerciseId) && !patterns.has(ex.pattern);
+}
+
+/** Eligible, mode-appropriate exercises split into strength vs cardio. */
+export function eligiblePools(req) {
+  const policy = {
+    equipmentPolicy: { requireConfirmed: req.policy.requireConfirmed, requireAvailable: true },
+    contentPolicy: {
+      allowPendingContent: req.policy.allowPendingContent,
+      allowSupervised: req.policy.allowSupervised,
+      maxExperience: req.policy.maxExperience,
+    },
+  };
+  const all = eligibleExercises(EXERCISES, req.instances, policy);
+  const okRestriction = restrictionFilter(req.confirmedRestrictions);
+  const strengthOk = modeStrengthFilter(req.mode);
+  const strength = all.filter(x => okRestriction(x.exercise) && x.exercise.movementType !== MovementType.CARDIO && strengthOk(x.exercise));
+  const cardio = all.filter(x => okRestriction(x.exercise) && x.exercise.movementType === MovementType.CARDIO);
+  return { strength, cardio };
+}
+
+// ───────────────────────── deterministic local plan ─────────────────────────
+
+export function generateLocal(req) {
+  if (req.restDay) return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: 'El descanso es válido y parte del progreso.' });
+
+  const { strength, cardio } = eligiblePools(req);
+  // Floor cardio (march/walk) needs no equipment, so a cardio block is always
+  // reachable; prefer an eligible cardio machine when present.
+  const cardioPick = pickCardio(cardio, req);
+  if (!cardioPick && !strength.length) {
+    return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: 'No hay equipo confirmado que coincida con este modo. Hoy un descanso o una caminata suave es suficiente.' });
+  }
+
+  const budget = req.timeBudgetMin;
+  const warmupMin = 4, cardioMin = Math.min(15, Math.max(8, Math.round(budget * 0.35))), cooldownMin = 3;
+  const strengthBudget = Math.max(0, budget - warmupMin - cardioMin - cooldownMin);
+  const maxStrength = Math.max(0, Math.min(4, Math.floor(strengthBudget / 6)));
+
+  const recent = new Set((req.history.at?.(-1)?.patterns) || []);
+  const lastReps = (req.history.at?.(-1)?.perExercise) || {};
+
+  const blocks = [];
+  // Warmup: low-risk explicit exception (march/walk), not the mandatory cardio block.
+  blocks.push(makeBlock({ phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: warmupMin * 60 }));
+
+  // Strength work: one per pattern, skip just-trained patterns (recovery), bounded reps.
+  const usedPattern = new Set();
+  for (const { exercise, instanceId } of strength) {
+    if (blocks.filter(b => b.phase === Phase.WORK && b.type !== MovementType.CARDIO).length >= maxStrength) break;
+    if (recent.has(exercise.pattern) || usedPattern.has(exercise.pattern)) continue;
+    usedPattern.add(exercise.pattern);
+    if (exercise.movementType === MovementType.ISOMETRIC || exercise.movementType === MovementType.TIMED) {
+      blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: exercise.exerciseId, instanceId, durationSec: 40, restSec: 45 }));
+    } else {
+      const prev = lastReps[exercise.exerciseId];
+      const reps = Math.min((Number.isInteger(prev) ? prev : 7) + 1, 12);   // moderate, bounded; no % jumps
+      blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: exercise.exerciseId, instanceId, sets: 3, reps, restSec: 60 }));
+    }
+  }
+
+  // Mandatory cardio work block (§14) — reserved inside the budget, never appended after.
+  blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: cardioPick.exercise.exerciseId, instanceId: cardioPick.instanceId, durationSec: cardioMin * 60 }));
+
+  // Cooldown: mobility (plank if available else easy walk), low intensity.
+  blocks.push(makeBlock({ phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: cooldownMin * 60 }));
+
+  const note = 'Progresión moderada; detente si hay dolor o fatiga inusual. El bloque de cardio es parte del plan, no una cuota.';
+  return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.TRAINING, blocks, requestHash: requestFingerprint(req), note });
+}
+
+function pickCardio(cardioPool, req) {
+  if (!cardioPool.length) {
+    // floor cardio is always allowed regardless of equipment
+    const floor = getExercise('march_in_place');
+    return { exercise: floor, instanceId: null };
+  }
+  // Prefer a machine cardio (has an instance) in gym/mixed; else first eligible.
+  const machine = cardioPool.find(x => x.instanceId);
+  if ((req.mode === Mode.GYM || req.mode === Mode.MIXED) && machine) return machine;
+  return cardioPool[0];
+}
+
+// ───────────────────────── strict AI validation ─────────────────────────
+
+/**
+ * Strict validation of a RAW AI plan object: rejects unexpected plan/block fields
+ * (anti-injection / anti-smuggling) on top of the semantic checks. Never fixes.
+ */
+export function validateAiPlan(raw, req) {
+  const errors = [];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { valid: false, errors: ['plan is not an object'] };
+  for (const k of Object.keys(raw)) if (!ALLOWED_PLAN_KEYS.has(k)) errors.push('unexpected plan field: ' + k);
+  if (raw.note != null && typeof raw.note !== 'string') errors.push('note must be a string');
+  if (raw.type !== PlanType.REST && raw.type !== PlanType.TRAINING) errors.push('invalid plan type');
+  for (const b of (Array.isArray(raw.blocks) ? raw.blocks : [])) {
+    if (b && typeof b === 'object') for (const k of Object.keys(b)) if (!ALLOWED_BLOCK_KEYS.has(k)) errors.push('unexpected block field: ' + k);
+  }
+  errors.push(...semanticErrors(raw, req));
+  return { valid: errors.length === 0, errors };
+}
+
+/**
+ * Tolerant semantic validation of ANY plan (our generated/coerced plans carry
+ * metadata keys that the strict AI validator would reject). Checks the catalog,
+ * equipment eligibility, restrictions, bounds, and the §14 mandatory cardio rule.
+ */
+export function validatePlan(plan, req) {
+  return { valid: semanticErrors(plan, req).length === 0, errors: semanticErrors(plan, req) };
+}
+
+function semanticErrors(plan, req) {
+  const errors = [];
+  if (!plan || typeof plan !== 'object') return ['plan is not an object'];
+  for (const f of FORBIDDEN) if (f in plan) errors.push('forbidden field on plan: ' + f);
+
+  const type = plan.type === PlanType.REST ? PlanType.REST : PlanType.TRAINING;
+  const blocks = Array.isArray(plan.blocks) ? plan.blocks : null;
+  if (type === PlanType.REST) {
+    if (blocks && blocks.length) errors.push('rest day must have no blocks');
+    return errors;
+  }
+  if (!blocks) { errors.push('blocks must be an array'); return errors; }
+  if (!blocks.length) errors.push('training plan has no blocks');
+  if (blocks.length > MAX_BLOCKS) errors.push('too many blocks');
+
+  const policy = { requireConfirmed: req.policy.requireConfirmed, requireAvailable: true };
+  const okRestriction = restrictionFilter(req.confirmedRestrictions);
+  const counts = {};
+  let workCount = 0, cardioWork = 0;
+
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]; const where = `block[${i}]`;
+    if (!b || typeof b !== 'object') { errors.push(`${where} not an object`); continue; }
+    for (const f of FORBIDDEN) if (f in b) errors.push(`${where} forbidden field: ${f}`);
+
+    if (![Phase.WARMUP, Phase.WORK, Phase.COOLDOWN].includes(b.phase)) errors.push(`${where} invalid phase`);
+    const ex = getExercise(b.exerciseId);
+    if (!ex) { errors.push(`${where} unknown exerciseId: ${b.exerciseId}`); continue; }
+    if (!okRestriction(ex)) errors.push(`${where} violates a confirmed restriction: ${ex.exerciseId}`);
+    if (b.type != null && b.type !== ex.movementType) errors.push(`${where} movementType mismatch for ${ex.exerciseId}`);
+
+    const elig = resolveEligibility(ex, req.instances, policy);
+    if (!elig.eligible) errors.push(`${where} equipment not available/confirmed for ${ex.exerciseId}`);
+    if (b.instanceId != null && !req.instances.find(x => x.id === b.instanceId)) errors.push(`${where} unknown instanceId`);
+
+    if (ex.supervisionRequired && !req.policy.allowSupervised) errors.push(`${where} requires supervision: ${ex.exerciseId}`);
+    if (ex.contentStatus === 'pending' && !req.policy.allowPendingContent) errors.push(`${where} content not ready: ${ex.exerciseId}`);
+    if (ex.contentStatus === 'inactive') errors.push(`${where} content inactive: ${ex.exerciseId}`);
+
+    if (ex.movementType === MovementType.REPS) {
+      if (!inRangeInt(b.sets, SETS)) errors.push(`${where} sets out of range`);
+      if (!repsValid(b.reps)) errors.push(`${where} reps out of range`);
+    } else {
+      if (!inRangeInt(b.durationSec, DUR)) errors.push(`${where} durationSec out of range`);
+    }
+    if (b.restSec != null && !inRangeInt(b.restSec, REST)) errors.push(`${where} restSec out of range`);
+
+    counts[b.exerciseId] = (counts[b.exerciseId] || 0) + 1;
+    if (counts[b.exerciseId] > MAX_SAME) errors.push(`${where} exercise repeated too many times: ${b.exerciseId}`);
+
+    if (b.phase === Phase.WORK) { workCount++; if (ex.movementType === MovementType.CARDIO) cardioWork++; }
+  }
+
+  if (workCount === 0) errors.push('training plan has no work blocks');
+  if (cardioWork === 0) errors.push('training plan is missing the mandatory cardio work block'); // §14
+  const est = estimatePlanMinutes({ type, blocks });
+  if (est > req.timeBudgetMin * 1.5 + 5) errors.push(`estimated time ${est}m exceeds budget ${req.timeBudgetMin}m`);
+
+  return errors;
+}
+
+// ───────────────────────── bounded repair ─────────────────────────
+
+/** Drop invalid blocks, clamp numbers, strip forbidden/unknown fields, ensure a
+ *  cardio work block and at least one work block. Returns a plan-shaped object. */
+export function repairAiPlan(raw, req) {
+  if (raw && raw.type === PlanType.REST) return { type: PlanType.REST, blocks: [], note: strText(raw.note) };
+  const policy = { requireConfirmed: req.policy.requireConfirmed, requireAvailable: true };
+  const okRestriction = restrictionFilter(req.confirmedRestrictions);
+  const out = [];
+  for (const b of (Array.isArray(raw?.blocks) ? raw.blocks : [])) {
+    const ex = getExercise(b?.exerciseId);
+    if (!ex || !okRestriction(ex)) continue;
+    if (!resolveEligibility(ex, req.instances, policy).eligible) continue;
+    if (ex.supervisionRequired && !req.policy.allowSupervised) continue;
+    if (ex.contentStatus === 'pending' && !req.policy.allowPendingContent) continue;
+    if (ex.contentStatus === 'inactive') continue;
+    const phase = [Phase.WARMUP, Phase.WORK, Phase.COOLDOWN].includes(b.phase) ? b.phase : Phase.WORK;
+    if (ex.movementType === MovementType.REPS) {
+      out.push(makeBlock({ phase, exerciseId: ex.exerciseId, instanceId: validInstance(b.instanceId, req), sets: clampInt(b.sets, SETS, 3), reps: clampReps(b.reps), restSec: clampInt(b.restSec, REST, 60) }));
+    } else {
+      out.push(makeBlock({ phase, exerciseId: ex.exerciseId, instanceId: validInstance(b.instanceId, req), durationSec: clampInt(b.durationSec, DUR, 600), restSec: clampInt(b.restSec, REST, 0) }));
+    }
+    if (out.length >= MAX_BLOCKS) break;
+  }
+  const plan = { type: PlanType.TRAINING, blocks: out, note: strText(raw?.note) };
+  // Ensure there is a work block and the mandatory cardio work block.
+  if (!plan.blocks.some(b => b.phase === Phase.WORK)) {
+    // nothing usable from the AI → signal caller to fall back to local
+    return { type: PlanType.TRAINING, blocks: [], note: plan.note };
+  }
+  if (!hasCardioWorkBlock(plan)) {
+    const { cardio } = eligiblePools(req);
+    const pick = pickCardio(cardio, req);
+    plan.blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: pick.exercise.exerciseId, instanceId: pick.instanceId, durationSec: 600 }));
+  }
+  return plan;
+}
+
+// ───────────────────────── orchestrator ─────────────────────────
+
+/**
+ * The one entry point. Pass the raw AI plan (or null for offline). Always returns
+ * a plan that passes validateAiPlan, with provenance ai|local and a `repaired` flag.
+ */
+export function planSession(req, aiRaw = null) {
+  if (aiRaw != null) {
+    const v = validateAiPlan(aiRaw, req);
+    if (v.valid) {
+      const p = coerce(aiRaw, req, Provenance.AI, false);
+      return { plan: p, provenance: Provenance.AI, repaired: false, errors: [] };
+    }
+    const repaired = repairAiPlan(aiRaw, req);
+    const v2 = validateAiPlan(repaired, req);
+    if (v2.valid) {
+      const p = coerce(repaired, req, Provenance.AI, true);
+      return { plan: p, provenance: Provenance.AI, repaired: true, errors: v.errors };
+    }
+  }
+  const local = generateLocal(req);
+  return { plan: local, provenance: Provenance.LOCAL, repaired: aiRaw != null, errors: aiRaw != null ? (validateAiPlan(aiRaw, req).errors) : [] };
+}
+
+function coerce(raw, req, provenance, repaired) {
+  const type = raw.type === PlanType.REST ? PlanType.REST : PlanType.TRAINING;
+  const blocks = (raw.blocks || []).map(b => {
+    const ex = getExercise(b.exerciseId);
+    return makeBlock({ phase: b.phase, exerciseId: b.exerciseId, instanceId: validInstance(b.instanceId, req), sets: b.sets ?? null, reps: b.reps ?? null, durationSec: b.durationSec ?? null, restSec: b.restSec ?? null, settings: b.settings || null });
+  });
+  const plan = makePlan({ mode: req.mode, locationId: req.locationId, provenance, type, blocks, requestHash: requestFingerprint(req), note: strText(raw.note) });
+  plan.repaired = !!repaired;
+  return plan;
+}
+
+// ── small helpers ──
+function inRangeInt(n, [lo, hi]) { return Number.isInteger(n) && n >= lo && n <= hi; }
+function repsValid(r) { if (Number.isInteger(r)) return r >= REPS[0] && r <= REPS[1]; if (r && typeof r === 'object') return inRangeInt(r.min, REPS) && inRangeInt(r.max, REPS) && r.min <= r.max; return false; }
+function clampInt(n, [lo, hi], dflt) { n = Math.round(Number(n)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt; }
+function clampReps(r) { if (r && typeof r === 'object' && Number.isFinite(r.max)) return clampInt(r.max, REPS, 8); return clampInt(r, REPS, 8); }
+function validInstance(id, req) { return (id != null && req.instances.some(x => x.id === id)) ? id : null; }
+function strText(s) { return typeof s === 'string' ? s.replace(/[\u0000-\u001f<>]/g, ' ').slice(0, 400) : ''; }

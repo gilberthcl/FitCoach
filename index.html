@@ -3582,10 +3582,14 @@ async function generateWorkouts(dayData){
 
   // Adaptation rule from combined resistance+enjoyment
   var adaptRule = '';
-  if(lastResist <= 3) adaptRule = 'SUBIR INTENSIDAD SIGNIFICATIVAMENTE: último workout muy fácil (dificultad '+lastResist+'/10). Agregar sets, aumentar reps 25%, introducir variaciones más difíciles.';
-  else if(lastResist <= 5 && lastFeedback==='easy') adaptRule = 'SUBIR INTENSIDAD: workout fácil (dificultad '+lastResist+'/10). Aumentar reps 15%, reducir descanso 10s.';
-  else if(lastResist >= 8 && lastEnjoy >= 7) adaptRule = 'MANTENER: workout difícil pero le gustó (dificultad '+lastResist+'/10, gusto '+lastEnjoy+'/10). Mantener nivel, variar ejercicios.';
-  else if(lastResist >= 8) adaptRule = 'BAJAR INTENSIDAD: último workout demasiado difícil (dificultad '+lastResist+'/10). Reducir reps 20%, aumentar descanso 15s, variaciones más fáciles.';
+  // Progression is bounded and based on repeated tolerance — never a 25% jump or
+  // "maximum intensity" from a single easy/great report (fixes audit F7). A single
+  // easy session suggests a SMALL step only if the pattern holds; a hard session
+  // de-loads promptly.
+  if(lastResist <= 3) adaptRule = 'AJUSTE LEVE AL ALZA (solo si varias sesiones recientes fueron fáciles): puedes añadir 1–2 repeticiones o una serie extra en uno o dos ejercicios, con buena técnica. No subas la intensidad de forma brusca por una sola sesión fácil.';
+  else if(lastResist <= 5 && lastFeedback==='easy') adaptRule = 'MANTENER O AJUSTE MÍNIMO: si se repite la facilidad, 1 repetición más o 5s menos de descanso. Prioriza técnica y constancia sobre subir carga.';
+  else if(lastResist >= 8 && lastEnjoy >= 7) adaptRule = 'MANTENER: sesión exigente pero bien tolerada. Mantén el nivel y varía ejercicios; no es necesario subir.';
+  else if(lastResist >= 8) adaptRule = 'REDUCIR CARGA: la última sesión fue demasiado dura. Baja repeticiones, aumenta el descanso y usa variaciones más fáciles; la recuperación es parte del progreso.';
   else if(lastEnjoy <= 3) adaptRule = 'CAMBIAR EJERCICIOS: no le gustó el último workout (gusto '+lastEnjoy+'/10). Priorizar variedad y ejercicios más dinámicos aunque sea nivel similar.';
   else adaptRule = 'PROGRESIÓN SUAVE: último workout bien (dificultad '+lastResist+'/10, gusto '+lastEnjoy+'/10). Agregar 1 rep por ejercicio, mismo nivel general.';
 
@@ -5296,15 +5300,17 @@ async function scoreAndGenerate(dayData){
 
   // Adaptation from combined signals
   var adaptRule = '';
-  if(lastResist<=3) adaptRule='SUBIR INTENSIDAD: workout muy fácil (dif '+lastResist+'/10). +25% reps, introducir variaciones más duras.';
-  else if(lastResist>=8&&lastEnjoy>=7) adaptRule='MANTENER: difícil pero gustó. Variar ejercicios, mismo nivel.';
-  else if(lastResist>=8) adaptRule='BAJAR INTENSIDAD: muy difícil (dif '+lastResist+'/10). -20% reps, +15s descanso.';
-  else if(lastEnjoy<=3) adaptRule='CAMBIAR EJERCICIOS: no gustó (gusto '+lastEnjoy+'/10). Más variedad y dinamismo.';
+  // Bounded, tolerance-based progression — no 25% jumps, no "maximum intensity"
+  // from one signal (fixes audit F7).
+  if(lastResist<=3) adaptRule='AJUSTE LEVE (solo si la facilidad se repite): +1 rep o una serie extra en uno o dos ejercicios, con buena técnica. Nada brusco por una sola sesión.';
+  else if(lastResist>=8&&lastEnjoy>=7) adaptRule='MANTENER: exigente pero bien tolerado. Variar ejercicios, mismo nivel.';
+  else if(lastResist>=8) adaptRule='REDUCIR CARGA: demasiado difícil (dif '+lastResist+'/10). Menos repeticiones, más descanso; la recuperación es progreso.';
+  else if(lastEnjoy<=3) adaptRule='CAMBIAR EJERCICIOS: no gustó (gusto '+lastEnjoy+'/10). Más variedad, misma intensidad.';
   else adaptRule='PROGRESIÓN SUAVE: +1 rep por ejercicio, mismo nivel general.';
 
   // Feeling adjustment
   var feelingAdj = dayData.feeling==='low' ? 'AJUSTAR INTENSIDAD: el atleta se siente cansado hoy. Reducir 15% la carga y priorizar técnica.' :
-    dayData.feeling==='great' ? 'APROVECHAR ENERGÍA: el atleta se siente excelente. Puede tolerar intensidad máxima hoy.' : '';
+    dayData.feeling==='great' ? 'BUEN DÍA: se siente con energía. Mantén una sesión de calidad con buena técnica; sentirse bien un día NO es motivo para intensidad máxima ni para saltarse la progresión gradual.' : '';
 
   // Physical condition context (informational; intensity follows tolerance/recovery, NOT a BMI bracket).
   var stage = (bmi!=null)

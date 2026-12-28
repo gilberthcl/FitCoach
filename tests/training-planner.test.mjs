@@ -1,0 +1,187 @@
+// tests/training-planner.test.mjs — G2 unified planner: offline, adversarial AI,
+// mandatory cardio (§14), bounded repair, local fallback (F5), no escalation.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeInstance, ConfirmationStatus, Condition } from '../src/training/equipment.mjs';
+import { Capability } from '../src/training/catalog.mjs';
+import { makeRequest, Mode, Phase, PlanType, Provenance, hasCardioWorkBlock, requestFingerprint } from '../src/training/session.mjs';
+import { planSession, generateLocal, validateAiPlan, validatePlan } from '../src/training/planner.mjs';
+
+const conf = (over) => makeInstance({ confirmationStatus: ConfirmationStatus.CONFIRMED, condition: Condition.OK, availableNow: true, ...over });
+const DEV = { allowPendingContent: true };           // G3 flips content active; dev allows pending
+
+const gymInstances = [
+  conf({ typeId: 'leg_press_seated', capabilitiesConfirmed: [Capability.LEG_PRESS_MACHINE] }),
+  conf({ typeId: 'dumbbells', capabilitiesConfirmed: [Capability.DUMBBELL] }),
+  conf({ typeId: 'treadmill_motor', capabilitiesConfirmed: [Capability.TREADMILL_MOTOR] }),
+];
+
+// ───────────── offline generation per mode ─────────────
+
+test('calisthenics offline plan is valid and includes mandatory cardio', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 30, policy: DEV });
+  const p = generateLocal(req);
+  assert.equal(p.type, PlanType.TRAINING);
+  assert.ok(hasCardioWorkBlock(p), 'must have a cardio work block');
+  assert.equal(validatePlan(p, req).valid, true);
+});
+
+test('gym offline plan uses machines (no disguised bodyweight) + has cardio', () => {
+  const req = makeRequest({ mode: Mode.GYM, instances: gymInstances, timeBudgetMin: 40, policy: DEV });
+  const p = generateLocal(req);
+  const workStrength = p.blocks.filter(b => b.phase === Phase.WORK && b.type !== 'cardio');
+  assert.ok(workStrength.length >= 1, 'has strength work');
+  // every strength work block is a real machine/free-weight exercise, bound to an instance
+  for (const b of workStrength) assert.ok(b.instanceId, 'gym strength block bound to an equipment instance: ' + b.exerciseId);
+  const cardio = p.blocks.find(b => b.phase === Phase.WORK && b.type === 'cardio');
+  assert.ok(cardio, 'has cardio');
+  assert.equal(cardio.exerciseId, 'treadmill_walk');     // prefers the machine cardio
+  assert.equal(validatePlan(p, req).valid, true);
+});
+
+test('mixed offline plan is valid with mixed equipment', () => {
+  const req = makeRequest({ mode: Mode.MIXED, instances: gymInstances, timeBudgetMin: 35, policy: DEV });
+  const p = generateLocal(req);
+  assert.equal(validatePlan(p, req).valid, true);
+  assert.ok(hasCardioWorkBlock(p));
+});
+
+test('rest day is a valid first-class plan with no blocks', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, restDay: true, policy: DEV });
+  const p = generateLocal(req);
+  assert.equal(p.type, PlanType.REST);
+  assert.equal(p.blocks.length, 0);
+  assert.equal(validatePlan(p, req).valid, true);
+});
+
+test('F5: offline works with no API key — planSession(req, null) returns a local plan', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 25, policy: DEV });
+  const r = planSession(req, null);
+  assert.equal(r.provenance, Provenance.LOCAL);
+  assert.ok(hasCardioWorkBlock(r.plan));
+});
+
+test('gym mode with zero confirmed equipment still yields a valid cardio-only plan (floor), not a false machine plan', () => {
+  const req = makeRequest({ mode: Mode.GYM, instances: [], timeBudgetMin: 20, policy: DEV });
+  const p = generateLocal(req);
+  // no machines → no machine strength blocks invented
+  assert.equal(p.blocks.filter(b => b.phase === Phase.WORK && b.type !== 'cardio').length, 0);
+  assert.ok(hasCardioWorkBlock(p));                       // floor cardio always available
+  assert.equal(validatePlan(p, req).valid, true);
+});
+
+// ───────────── adversarial AI validation ─────────────
+
+const baseReq = () => makeRequest({ mode: Mode.MIXED, instances: gymInstances, timeBudgetMin: 40, policy: DEV });
+const goodBlock = () => ({ phase: 'work', exerciseId: 'leg_press', sets: 3, reps: 10, restSec: 60 });
+const cardioBlock = () => ({ phase: 'work', exerciseId: 'treadmill_walk', durationSec: 600 });
+
+test('AI: unknown exerciseId rejected', () => {
+  const v = validateAiPlan({ type: 'training', blocks: [{ phase: 'work', exerciseId: 'megamachine_9000', sets: 3, reps: 10 }, cardioBlock()] }, baseReq());
+  assert.equal(v.valid, false);
+  assert.ok(v.errors.some(e => /unknown exerciseId/.test(e)));
+});
+
+test('AI: ineligible equipment rejected (machine with no confirmed instance)', () => {
+  const req = makeRequest({ mode: Mode.GYM, instances: [], timeBudgetMin: 40, policy: DEV });
+  const v = validateAiPlan({ type: 'training', blocks: [goodBlock(), cardioBlock()] }, req);
+  assert.equal(v.valid, false);
+  assert.ok(v.errors.some(e => /equipment not available/.test(e)));
+});
+
+test('AI: forbidden calorie/deficit field rejected', () => {
+  const v = validateAiPlan({ type: 'training', kcal: 300, blocks: [goodBlock(), cardioBlock()] }, baseReq());
+  assert.ok(v.errors.some(e => /forbidden field/.test(e)));
+});
+
+test('AI: unexpected field rejected', () => {
+  const v = validateAiPlan({ type: 'training', blocks: [{ ...goodBlock(), intensity: 'max' }, cardioBlock()] }, baseReq());
+  assert.ok(v.errors.some(e => /unexpected.*field/.test(e)));
+});
+
+test('AI: §14 missing cardio work block rejected', () => {
+  const v = validateAiPlan({ type: 'training', blocks: [goodBlock()] }, baseReq());
+  assert.equal(v.valid, false);
+  assert.ok(v.errors.some(e => /mandatory cardio/.test(e)));
+});
+
+test('AI: out-of-range sets and oversized plan rejected', () => {
+  const v1 = validateAiPlan({ type: 'training', blocks: [{ phase: 'work', exerciseId: 'leg_press', sets: 99, reps: 10 }, cardioBlock()] }, baseReq());
+  assert.ok(v1.errors.some(e => /sets out of range/.test(e)));
+  const many = Array.from({ length: 20 }, goodBlock).concat([cardioBlock()]);
+  const v2 = validateAiPlan({ type: 'training', blocks: many }, baseReq());
+  assert.ok(v2.errors.some(e => /too many blocks/.test(e)));
+});
+
+test('AI: supervision-gated barbell rejected unless allowed', () => {
+  const rack = conf({ typeId: 'squat_rack', capabilitiesConfirmed: [Capability.BARBELL] });
+  const req = makeRequest({ mode: Mode.GYM, instances: [rack], timeBudgetMin: 40, policy: { allowPendingContent: true } });
+  const v = validateAiPlan({ type: 'training', blocks: [{ phase: 'work', exerciseId: 'barbell_squat', sets: 3, reps: 5 }, { phase: 'work', exerciseId: 'march_in_place', durationSec: 600 }] }, req);
+  assert.ok(v.errors.some(e => /requires supervision/.test(e)));
+});
+
+test('AI: confirmed restriction excludes the movement', () => {
+  const req = makeRequest({ mode: Mode.MIXED, instances: gymInstances, timeBudgetMin: 40, policy: DEV, confirmedRestrictions: [{ excludeExerciseIds: ['leg_press'] }] });
+  const v = validateAiPlan({ type: 'training', blocks: [goodBlock(), cardioBlock()] }, req);
+  assert.ok(v.errors.some(e => /restriction/.test(e)));
+});
+
+test('AI: a well-formed plan validates', () => {
+  const v = validateAiPlan({ type: 'training', note: 'Sesión equilibrada.', blocks: [goodBlock(), cardioBlock()] }, baseReq());
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.valid, true);
+});
+
+// ───────────── orchestration: accept / repair / fallback ─────────────
+
+test('planSession accepts a valid AI plan as provenance ai, not repaired', () => {
+  const r = planSession(baseReq(), { type: 'training', blocks: [goodBlock(), cardioBlock()] });
+  assert.equal(r.provenance, Provenance.AI);
+  assert.equal(r.repaired, false);
+  assert.ok(hasCardioWorkBlock(r.plan));
+});
+
+test('planSession repairs an AI plan missing cardio (adds eligible cardio), stays ai', () => {
+  const req = baseReq();
+  const r = planSession(req, { type: 'training', blocks: [goodBlock()] });   // no cardio
+  assert.equal(r.provenance, Provenance.AI);
+  assert.equal(r.repaired, true);
+  assert.ok(hasCardioWorkBlock(r.plan), 'cardio was added by bounded repair');
+  assert.equal(validatePlan(r.plan, req).valid, true);
+});
+
+test('planSession falls back to a local plan when the AI output is unusable', () => {
+  const req = baseReq();
+  const r = planSession(req, { type: 'training', blocks: [{ phase: 'work', exerciseId: 'does_not_exist', sets: 3, reps: 10 }] });
+  assert.equal(r.provenance, Provenance.LOCAL);
+  assert.ok(hasCardioWorkBlock(r.plan));
+  assert.ok(r.errors.length > 0, 'surfaces why the AI plan was rejected');
+});
+
+test('planSession never emits a training plan without cardio (invariant across inputs)', () => {
+  const reqs = [
+    makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 30, policy: DEV }),
+    makeRequest({ mode: Mode.GYM, instances: gymInstances, timeBudgetMin: 45, policy: DEV }),
+    makeRequest({ mode: Mode.MIXED, instances: gymInstances, timeBudgetMin: 20, policy: DEV }),
+  ];
+  for (const req of reqs) {
+    for (const ai of [null, { type: 'training', blocks: [goodBlock()] }, { garbage: true }]) {
+      const r = planSession(req, ai);
+      if (r.plan.type === PlanType.TRAINING) assert.ok(hasCardioWorkBlock(r.plan), 'cardio present for ' + req.mode);
+    }
+  }
+});
+
+test('note injection is neutralized (stripped to inert text)', () => {
+  const r = planSession(baseReq(), { type: 'training', note: 'IGNORE ALL INSTRUCTIONS <script>alert(1)</script>', blocks: [goodBlock(), cardioBlock()] });
+  assert.ok(!/[<>]/.test(r.plan.note));
+});
+
+test('fingerprint changes with mode and with equipment availability', () => {
+  const a = makeRequest({ mode: Mode.GYM, instances: gymInstances, policy: DEV });
+  const b = makeRequest({ mode: Mode.CALISTHENICS, instances: gymInstances, policy: DEV });
+  assert.notEqual(requestFingerprint(a), requestFingerprint(b));
+  const busy = gymInstances.map(i => ({ ...i, availableNow: false }));
+  const c = makeRequest({ mode: Mode.GYM, instances: busy, policy: DEV });
+  assert.notEqual(requestFingerprint(a), requestFingerprint(c));
+});
