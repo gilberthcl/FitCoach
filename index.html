@@ -3734,6 +3734,18 @@ function buildSessionRequestFromProfile(opts){
   });
 }
 
+// FC21-M04: decide cardio vs. non-cardio by the catalog's movement type, NEVER by the
+// "has duration and no sets" heuristic — an isometric hold (e.g. plank) has a duration and
+// no reps yet is NOT cardio. Misclassifying it labeled holds as "Cardio" and made
+// recordCardio throw (losing the whole execution record). Fallback uses the explicit
+// block type only, still never the duration heuristic.
+function _blockIsCardio(b){
+  try{ var t=_trainingLib(); var ex=t&&t.catalog&&t.catalog.getExercise&&t.catalog.getExercise(b.exerciseId); if(ex) return ex.movementType===t.catalog.MovementType.CARDIO; }catch(e){}
+  return b.type==='cardio';
+}
+// A non-cardio block with a duration and no sets is a timed hold (isometric/timed), not reps.
+function _blockIsTimedHold(b){ return !_blockIsCardio(b) && !!b.durationSec && !b.sets; }
+
 function planToLegacyWorkout(plan){
   var t = _trainingLib(); var cat = t && t.catalog;
   function label(id){ var e=cat&&cat.getExercise&&cat.getExercise(id); return (e&&e.labels&&(e.labels.es||e.labels.en))||id; }
@@ -3743,7 +3755,8 @@ function planToLegacyWorkout(plan){
     var nm=label(b.exerciseId);
     if(b.phase==='warmup') warm.push({name:nm, duration:b.durationSec||40, description:''});
     else if(b.phase==='cooldown') cool.push({name:nm, duration:b.durationSec||40, description:''});
-    else if(b.type==='cardio' || (b.durationSec && !b.sets)) cardio.push({name:nm, duration:b.durationSec||300, description:'Cardio de ritmo cómodo: intensidad conversacional, sin ir al límite.'});
+    else if(_blockIsCardio(b)) cardio.push({name:nm, duration:b.durationSec||300, description:'Cardio de ritmo cómodo: intensidad conversacional, sin ir al límite.'});
+    else if(_blockIsTimedHold(b)) main.push({name:nm, timedHold:true, duration:b.durationSec||40, sets:1, restSeconds:b.restSec||45, tip:'', modification:''});
     else main.push({name:nm, sets:b.sets||3, reps:repsOf(b), restSeconds:b.restSec||45, tip:'', modification:''});
   });
   var titleByMode={calisthenics:'Sesión en casa', gym:'Sesión de gimnasio', mixed:'Sesión mixta'};
@@ -3798,20 +3811,41 @@ async function recordExecutionForWorkout(wo, meta){
     if(plan.type==='rest') return;   // nothing executed on a rest day
     var exec=t.execution.startExecution({ plan:plan, mode:plan.mode, locationId:plan.locationId });
     var setLog=(meta&&meta.setLog)||playerSetLog||{};
+    var prog=(meta&&meta.progress)||playerProgress||null;
+    // FC21-H04: record ONLY what the user actually reached/performed. Without player
+    // progress we cannot attest to anything, so we never claim a set/cardio was done.
     var strengthIdx=-1;   // tracks reps-work blocks in order → matches the player's exIdx
+    var cardioIdx=-1;     // tracks cardio blocks in order → matches the player's cardio steps
+    var allWorkDone=true; // flips false if any planned work block was not fully performed
     (plan.blocks||[]).forEach(function(b){
       if(b.phase==='warmup' || b.phase==='cooldown') return;   // record working volume only
-      if(b.type==='cardio' || (b.durationSec && !b.sets)){
-        t.execution.recordCardio(exec, { exerciseId:b.exerciseId, instanceId:b.instanceId||null, activeDurationSec:b.durationSec||null });
+      if(_blockIsCardio(b)){
+        cardioIdx++;
+        // Actual seconds the user spent — NEVER the planned duration. Unknown stays null.
+        var actualSec = (prog && prog.cardioActualSec && prog.cardioActualSec[cardioIdx]!=null) ? prog.cardioActualSec[cardioIdx] : null;
+        var planned = b.durationSec||0;
+        // "Performed" = reached and spent at least ~60% of the planned bout. A skipped or
+        // barely-started bout is recorded with its real (small) time and marks the session
+        // incomplete — it is never silently counted as a finished cardio block.
+        if(actualSec==null || (planned>0 && actualSec < planned*0.6)) allWorkDone=false;
+        if(actualSec!=null && actualSec>0){
+          t.execution.recordCardio(exec, { exerciseId:b.exerciseId, instanceId:b.instanceId||null, activeDurationSec:actualSec });
+        }
       } else {
+        // FC21-M04: an isometric/timed HOLD is a single strength event (duration, no reps),
+        // not cardio. We record it via recordSet with elapsedSec and NEVER via recordCardio.
         strengthIdx++;
-        var sets=b.sets||1;
+        var timedHold = _blockIsTimedHold(b);
+        var sets = timedHold ? 1 : (b.sets||1);
+        var reached = prog ? (prog.reachedSets[strengthIdx]||0) : 0;   // highest set # the player showed
         for(var s=0;s<sets;s++){
+          if((s+1) > reached){ allWorkDone=false; continue; }   // set never reached → not performed, not recorded
           var logged=setLog[strengthIdx+':'+(s+1)];
           t.execution.recordSet(exec, {
             exerciseId:b.exerciseId, instanceId:b.instanceId||null, setIndex:s,
-            plannedReps:(typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||null),
+            plannedReps: timedHold ? null : (typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||null),
             actualReps:(typeof logged==='number')?logged:null,   // user-entered; null = not measured
+            elapsedSec: timedHold ? (b.durationSec||null) : null, // informational hold length (not performance)
             observedLoad:null,
           });
         }
@@ -3819,7 +3853,10 @@ async function recordExecutionForWorkout(wo, meta){
     });
     exec.sessionRpe = (meta&&typeof meta.resistance==='number')?meta.resistance:null;
     exec.enjoyment  = (meta&&typeof meta.enjoyment==='number')?meta.enjoyment:null;
-    t.execution.finalize(exec, 'complete');
+    // Honest status: 'complete' ONLY if the session ran to its end AND every planned work
+    // block was genuinely performed. Anything else is 'incomplete' (never a false complete).
+    var reachedEnd = prog ? !!prog.reachedEnd : false;
+    t.execution.finalize(exec, (reachedEnd && allWorkDone) ? 'complete' : 'incomplete');
     await t.execution.saveExecution(fc2.repo, exec);
   }catch(e){ try{console.warn('[fc2] execution record failed', e&&e.message);}catch(_){ } }
 }
@@ -4040,6 +4077,22 @@ async function generateWorkouts(dayData){
   }
 }
 
+// FC21-L02: a real per-session time estimate. Prefer the engine's plan estimator (which
+// counts warmup + working sets + rest + the mandatory cardio bout + cooldown); fall back to
+// summing timed durations plus a rough per-set allowance. Never a fixed "~30 min".
+function _estWorkoutMinutes(wo){
+  try{
+    if(wo && wo._plan && _fc2Ready() && fc2.lib.training && fc2.lib.training.session && typeof fc2.lib.training.session.estimatePlanMinutes==='function'){
+      var m=fc2.lib.training.session.estimatePlanMinutes(wo._plan);
+      if(m && isFinite(m)) return Math.max(1, Math.round(m));
+    }
+  }catch(e){}
+  var sec=0;
+  (wo.warmup||[]).concat(wo.cooldown||[], wo.cardio||[]).forEach(function(e){ sec+=(e.duration||0); });
+  (wo.exercises||[]).forEach(function(e){ var sets=e.sets||3; sec += sets*40 + sets*(e.restSeconds||45); });
+  return Math.max(1, Math.round(sec/60));
+}
+
 // ─── PICKER ───
 function showPicker(workouts){
   pickerWorkouts = workouts;
@@ -4095,8 +4148,11 @@ function renderPicker(){
       exRows += '<div class="wopt-coach-note"> '+esc(wo.coachNote)+'</div>';
     }
 
-    var totalEx = (wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length;
-    var kcal = (typeof wo.estimatedKcal==='number') ? wo.estimatedKcal : 0;  // no invented energy
+    // FC21-L02: count ALL movements (cardio included) and show a REAL time estimate from
+    // the plan (never a fixed "~30 min"). No kcal chip — energy is not measured and showing
+    // "~0 kcal" is both false and incompatible with the treatment context.
+    var totalEx = (wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cardio||[]).length + (wo.cooldown||[]).length;
+    var estMin = _estWorkoutMinutes(wo);
 
     html += '<div class="wopt-card" id="wopt-'+idx+'" onclick="selectWorkout('+idx+')">'
       +'<div class="wopt-header">'
@@ -4106,8 +4162,7 @@ function renderPicker(){
           +'<div class="wopt-desc">'+esc(wo.description||'')+'</div>'
           +'<div class="wopt-meta">'
             +'<span class="wopt-chip '+focusClass+'">'+focusEs+'</span>'
-            +'<span class="wopt-chip chip-duration"> ~30 min</span>'
-            +'<span class="wopt-chip chip-kcal"> ~'+kcal+' kcal</span>'
+            +'<span class="wopt-chip chip-duration"> ~'+estMin+' min</span>'
             +'<span class="wopt-chip chip-duration">'+totalEx+' ejercicios</span>'
           +'</div>'
         +'</div>'
@@ -4232,6 +4287,24 @@ function buildPlayerSteps(wo){
 
   // MAIN EXERCISES — each set is a separate timed step
   (wo.exercises||[]).forEach(function(ex, ei){
+    // FC21-M04: an isometric/timed hold is played as ONE count-down timed step, not as
+    // rep sets (it has a duration, no reps). It still belongs to the main work phase.
+    if(ex.timedHold){
+      var isLastExH = ei === (wo.exercises||[]).length-1;
+      steps.push({
+        type:'timed', phase:'main',
+        name: ex.name, description: ex.tip||'',
+        duration: ex.duration||40,
+        setNum:1, totalSets:1, exIdx:ei,
+        restAfter: isLastExH ? 0 : 20,
+      });
+      if(ei < (wo.exercises||[]).length-1){
+        var nextExH = wo.exercises[ei+1];
+        steps.push({ type:'rest', phase:'main', duration:20, name:'Descanso', nextName: nextExH.name, isInterExercise:true });
+        steps.push({ type:'prep', phase:'main', name: nextExH.name, duration:5, tip: nextExH.tip||'', nextName: nextExH.name });
+      }
+      return;   // done with this (hold) exercise
+    }
     for(var s=0; s<(ex.sets||3); s++){
       var isLastSet = s === (ex.sets||3)-1;
       var isLastEx = ei === (wo.exercises||[]).length-1;
@@ -4305,12 +4378,20 @@ function buildPlayerSteps(wo){
 }
 
 var playerSetLog = {};   // "exIdx:setNum" -> actual reps entered (optional; null if left blank)
+// FC21-H04: truthful execution. We record ONLY what the user actually reached/performed:
+//  - reachedSets[exIdx] = highest set number the player actually displayed for that exercise
+//  - cardioActualSec[cardioIdx] = seconds actually spent on that cardio bout (skipped ≈ 0)
+//  - reachedEnd = the session ran through its last step (vs aborted). Even so, the status
+//    is 'complete' only if every planned work block was genuinely performed.
+var playerProgress = null;
+function _resetPlayerProgress(){ playerProgress = { reachedSets:{}, cardioActualSec:{}, _cardioSeen:-1, reachedEnd:false }; }
 function startPlayer(wo){
   playerSteps = buildPlayerSteps(wo);
   playerIdx = -1; // Start at -1 so countdown leads into step 0
   playerPaused = false;
   playerFeedback = null;
   playerSetLog = {};
+  _resetPlayerProgress();
   workoutStartTime = Date.now();
 
   document.getElementById('ptb-title').textContent = wo.title||'Workout';
@@ -4350,11 +4431,26 @@ function runCountdown(secs, onDone){
 
 function runStep(){
   if(playerIdx >= playerSteps.length){
+    if(playerProgress) playerProgress.reachedEnd = true;   // ran through every step
     endWorkout();
     return;
   }
   stopAllTimers();
   var step = playerSteps[playerIdx];
+
+  // FC21-H04: note that this step was actually reached (for truthful recording later).
+  if(playerProgress && step){
+    // reps sets AND main timed holds (M04) both count as strength work reached, keyed by exIdx.
+    if(step.type==='reps' || (step.type==='timed' && step.phase==='main')){
+      var _c = playerProgress.reachedSets[step.exIdx]||0;
+      if((step.setNum||1) > _c) playerProgress.reachedSets[step.exIdx] = (step.setNum||1);
+    }
+    if(step.type==='timed' && step.phase==='cardio' && step._cardioIdx==null){
+      playerProgress._cardioSeen++;
+      step._cardioIdx = playerProgress._cardioSeen;
+      playerProgress.cardioActualSec[step._cardioIdx] = 0;
+    }
+  }
 
   // Update progress bar
   var pct = Math.round((playerIdx/playerSteps.length)*100);
@@ -4567,8 +4663,19 @@ function _capturePlayerSet(){
   var v=parseInt(inp.value,10);
   playerSetLog[step.exIdx+':'+step.setNum] = (Number.isFinite(v)&&v>=0&&v<=99)?v:null;
 }
+// FC21-H04: capture the ACTUAL seconds spent on a cardio bout as we leave it. A step
+// skipped early leaves playerElapsed well below step.duration, so the recorded time is
+// truthful — we never substitute the planned duration.
+function _captureCardioElapsed(){
+  var step = playerSteps[playerIdx];
+  if(playerProgress && step && step.type==='timed' && step.phase==='cardio' && step._cardioIdx!=null){
+    var actual = Math.min(playerElapsed||0, step.duration||0);
+    if(actual > (playerProgress.cardioActualSec[step._cardioIdx]||0)) playerProgress.cardioActualSec[step._cardioIdx] = actual;
+  }
+}
 function nextStep(){
   _capturePlayerSet();   // record any reps the user entered for the set just finished
+  _captureCardioElapsed();  // record actual cardio time before advancing
   playerIdx++;
   runStep();
 }

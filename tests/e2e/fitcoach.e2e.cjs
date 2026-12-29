@@ -521,7 +521,17 @@ async function main() {
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
     const r = await p.evaluate(async () => {
       const wo = await window.generateOfflineWorkout({});
-      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 8 });
+      // Simulate a session the user ran to the end, performing every planned block.
+      const fullProgress = (plan) => {
+        const rs = {}, cs = {}; let si = -1, ci = -1;
+        (plan.blocks || []).forEach((b) => {
+          if (b.phase === 'warmup' || b.phase === 'cooldown') return;
+          if (b.type === 'cardio' || (b.durationSec && !b.sets)) { ci++; cs[ci] = b.durationSec || 0; }
+          else { si++; rs[si] = b.sets || 1; }
+        });
+        return { reachedSets: rs, cardioActualSec: cs, reachedEnd: true };
+      };
+      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 8, progress: fullProgress(wo._plan) });
       const t = window.fc2.lib.training;
       const execs = t.execution.readExecutions(window.fc2.repo);
       const e0 = execs[0] || {};
@@ -576,18 +586,24 @@ async function main() {
       const bundle = window.load('today_workouts', null);
       const wos = (bundle && bundle.workouts) || [];
       const t = window.fc2.lib.training;
+      // FC21-L02: real time estimate (not a fixed 30) and cardio counted in the total.
+      const est = window._estWorkoutMinutes(wos[0]);
+      const totalEx0 = (wos[0].warmup || []).length + (wos[0].exercises || []).length + (wos[0].cardio || []).length + (wos[0].cooldown || []).length;
       return {
         count: wos.length,
         allCardio: wos.every(w => w.cardio && w.cardio.length >= 1),
         allPlan: wos.every(w => !!w._plan),
         noFakeId: wos.every(w => (w._plan.blocks || []).every(b => !!t.catalog.getExercise(b.exerciseId))),
         noForbidden: wos.every(w => (w._plan.blocks || []).every(b => !('kcal' in b))),
+        est, totalEx0, cardioCount0: (wos[0].cardio || []).length,
       };
     });
     check('F1: every AI variant is rendered through a validated engine plan', r.count >= 1 && r.allPlan);
     check('F1: unknown exercise ids from the model never survive', r.noFakeId);
     check('F1: forbidden fields (kcal) smuggled by the model are stripped', r.noForbidden);
     check('§14: every AI-generated variant still carries mandatory cardio', r.allCardio);
+    check('L02: workout shows a real time estimate (not a fixed 30 min)', typeof r.est === 'number' && r.est > 0);
+    check('L02: the exercise count includes the cardio bout', r.totalEx0 >= r.cardioCount0 && r.cardioCount0 >= 1);
     await ctx.close();
   }
 
@@ -605,8 +621,18 @@ async function main() {
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
     const r = await p.evaluate(async () => {
       const wo = await window.generateOfflineWorkout({});
-      // user enters reps for the first exercise's first two sets, leaves the rest blank
-      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 7, setLog: { '0:1': 7, '0:2': 8 } });
+      // user reached every set (ran to the end) but only entered reps for the first
+      // exercise's first two sets; the rest stay null (never inferred).
+      const fullProgress = (plan) => {
+        const rs = {}, cs = {}; let si = -1, ci = -1;
+        (plan.blocks || []).forEach((b) => {
+          if (b.phase === 'warmup' || b.phase === 'cooldown') return;
+          if (b.type === 'cardio' || (b.durationSec && !b.sets)) { ci++; cs[ci] = b.durationSec || 0; }
+          else { si++; rs[si] = b.sets || 1; }
+        });
+        return { reachedSets: rs, cardioActualSec: cs, reachedEnd: true };
+      };
+      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 7, setLog: { '0:1': 7, '0:2': 8 }, progress: fullProgress(wo._plan) });
       const t = window.fc2.lib.training;
       const execs = await t.execution.readExecutions(window.fc2.repo);
       const last = execs[execs.length - 1];
@@ -769,6 +795,99 @@ async function main() {
     check('C03: _aiSystem carries medical + compensation guardrails', r.helperHasGuardrail);
     check('C03: in-page scorer request includes a control-plane system prompt', r.requestHasSystem);
     check('C03: that system forbids medication directives and treats docs as data', r.requestSystemGuardrail);
+    await ctx.close();
+  }
+
+  // ── Scenario 21: FC21-H04 — truthful execution. A skipped/early-ended session is NOT
+  //    recorded as complete, and cardio is recorded at ACTUAL time, never the plan ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Honest User', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 40 }));
+      localStorage.setItem('fc_train_allow_unreviewed', 'true');
+      localStorage.setItem('fc_train_mode', 'calisthenics');
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const wo = await window.generateOfflineWorkout({});
+      const t = window.fc2.lib.training;
+      // find the planned cardio bout duration + how many strength blocks there are
+      let cardioPlanned = 0, strengthBlocks = 0;
+      (wo._plan.blocks || []).forEach((b) => {
+        if (b.phase === 'warmup' || b.phase === 'cooldown') return;
+        if (b.type === 'cardio' || (b.durationSec && !b.sets)) cardioPlanned = b.durationSec || 0;
+        else strengthBlocks++;
+      });
+      // Progress of someone who did the strength work but SKIPPED the cardio almost
+      // immediately (3s of a 300s+ bout) and still tapped through to the end.
+      const rs = {}; let si = -1;
+      (wo._plan.blocks || []).forEach((b) => {
+        if (b.phase === 'warmup' || b.phase === 'cooldown') return;
+        if (!(b.type === 'cardio' || (b.durationSec && !b.sets))) { si++; rs[si] = b.sets || 1; }
+      });
+      const progress = { reachedSets: rs, cardioActualSec: { 0: 3 }, reachedEnd: true };
+      await window.recordExecutionForWorkout(wo, { resistance: 5, enjoyment: 6, progress });
+      const execs = t.execution.readExecutions(window.fc2.repo);
+      const e = execs[execs.length - 1] || {};
+      const cardioBout = (e.cardio || [])[0] || null;
+      return {
+        cardioPlanned,
+        status: e.status,
+        cardioActual: cardioBout ? cardioBout.activeDurationSec : null,
+        setsRecorded: (e.sets || []).length,
+        strengthPlanned: strengthBlocks,
+      };
+    });
+    check('H04: a skipped cardio bout marks the session incomplete (not a false complete)', r.status === 'incomplete');
+    check('H04: cardio is recorded at ACTUAL seconds, never the planned duration', r.cardioActual === 3 && r.cardioPlanned > 3);
+    await ctx.close();
+  }
+
+  // ── Scenario 22: FC21-M04 — an isometric/timed HOLD is a strength event, not cardio.
+  //    It must not be labeled "Cardio", must not throw recordCardio, and must record as
+  //    a set with its hold length (never inferred as performance). ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Hold User', onboardingComplete: true, level: 'beginner', apiKey: '' }));
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      // a hand-built plan with an isometric plank WORK block (duration, no sets) + a real cardio bout
+      const plan = { type: 'training', mode: 'calisthenics', blocks: [
+        { phase: 'warmup', exerciseId: 'march_in_place', durationSec: 120 },
+        { phase: 'work', exerciseId: 'plank', durationSec: 40 },           // isometric HOLD
+        { phase: 'work', exerciseId: 'walk_easy', durationSec: 300 },      // cardio
+        { phase: 'cooldown', exerciseId: 'walk_easy', durationSec: 120 },
+      ] };
+      const wo = window.planToLegacyWorkout(plan);
+      const plankInCardio = (wo.cardio || []).some(c => /plank|planc/i.test(c.name));
+      const plankInMain = (wo.exercises || []).some(e => /plank|planc/i.test(e.name) && e.timedHold);
+      // record a fully-performed session
+      const progress = { reachedSets: { 0: 1 }, cardioActualSec: { 0: 300 }, reachedEnd: true };
+      let threw = false;
+      try { await window.recordExecutionForWorkout(wo, { resistance: 5, enjoyment: 6, progress }); } catch (e) { threw = true; }
+      const execs = t.execution.readExecutions(window.fc2.repo);
+      const e = execs[execs.length - 1] || {};
+      const plankSet = (e.sets || []).find(s => s.exerciseId === 'plank') || null;
+      const plankAsCardio = (e.cardio || []).some(c => c.exerciseId === 'plank');
+      return {
+        plankInCardio, plankInMain, threw,
+        plankRecordedAsSet: !!plankSet,
+        plankRepsNull: plankSet ? plankSet.actualReps === null : false,
+        plankHoldSec: plankSet ? plankSet.elapsedSec : null,
+        plankAsCardio,
+      };
+    });
+    check('M04: an isometric hold is NOT presented as cardio', r.plankInCardio === false && r.plankInMain === true);
+    check('M04: recording a hold never throws (no recordCardio on non-cardio)', r.threw === false);
+    check('M04: a hold is recorded as a strength set with null reps + its hold length', r.plankRecordedAsSet && r.plankRepsNull && r.plankHoldSec === 40 && r.plankAsCardio === false);
     await ctx.close();
   }
 
