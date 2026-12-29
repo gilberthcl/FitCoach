@@ -498,6 +498,41 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 15: engine session records a canonical execution (G4 in the live app) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Exec User', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 40 }));
+      localStorage.setItem('fc_train_allow_unreviewed', 'true');
+      localStorage.setItem('fc_train_mode', 'calisthenics');
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const wo = await window.generateOfflineWorkout({});
+      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 8 });
+      const t = window.fc2.lib.training;
+      const execs = t.execution.readExecutions(window.fc2.repo);
+      const e0 = execs[0] || {};
+      const cardio = t.execution.cardioMinutes(execs);
+      const d = Object.keys(cardio)[0];
+      const inStore = window.fc2.repo.listByKind('session_execution').length;
+      return {
+        count: execs.length, status: e0.status, rpe: e0.sessionRpe,
+        sets: (e0.sets || []).length, cardioBouts: (e0.cardio || []).length,
+        plannedReps: e0.sets && e0.sets[0] ? e0.sets[0].plannedReps : null,
+        actualRepsNull: e0.sets && e0.sets[0] ? e0.sets[0].actualReps : 'x',
+        cardioMin: d ? Math.round(cardio[d].totalMin) : 0,
+        inStore,
+      };
+    });
+    check('Execution: a completed engine session persists one execution record', r.count === 1 && r.status === 'complete' && r.inStore === 1);
+    check('Execution: planned volume + RPE captured; measured reps left null (not inferred)', r.sets >= 1 && r.plannedReps >= 1 && r.actualRepsNull === null && r.rpe === 6);
+    check('Execution: cardio minutes are tracked from the session (§14 history)', r.cardioBouts >= 1 && r.cardioMin >= 1);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

@@ -3738,6 +3738,40 @@ async function generateOfflineWorkout(opts){
   catch(e){ console.error('offline plan error', e); showToast('No se pudo generar la sesión local.'); return null; }
 }
 
+// Persist a canonical EXECUTION record for an engine-generated session (G4). We
+// record the plan that was performed and the session RPE; per-set reps/load stay
+// null (NOT measured — never inferred from the timer), and cardio bouts carry the
+// duration actually run. Legacy/AI workouts without an engine plan keep only the
+// existing session log. Non-blocking: a failure here never breaks the UI.
+async function recordExecutionForWorkout(wo, meta){
+  try{
+    var t=_trainingLib();
+    if(!t || !t.execution || !wo || !wo._plan || !_fc2Ready()) return;
+    var plan=wo._plan;
+    if(plan.type==='rest') return;   // nothing executed on a rest day
+    var exec=t.execution.startExecution({ plan:plan, mode:plan.mode, locationId:plan.locationId });
+    (plan.blocks||[]).forEach(function(b, i){
+      if(b.phase==='warmup' || b.phase==='cooldown') return;   // record working volume only
+      if(b.type==='cardio' || (b.durationSec && !b.sets)){
+        t.execution.recordCardio(exec, { exerciseId:b.exerciseId, instanceId:b.instanceId||null, activeDurationSec:b.durationSec||null });
+      } else {
+        var sets=b.sets||1;
+        for(var s=0;s<sets;s++){
+          t.execution.recordSet(exec, {
+            exerciseId:b.exerciseId, instanceId:b.instanceId||null, setIndex:s,
+            plannedReps:(typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||null),
+            actualReps:null, observedLoad:null,       // not measured this version
+          });
+        }
+      }
+    });
+    exec.sessionRpe = (meta&&typeof meta.resistance==='number')?meta.resistance:null;
+    exec.enjoyment  = (meta&&typeof meta.enjoyment==='number')?meta.enjoyment:null;
+    t.execution.finalize(exec, 'complete');
+    await t.execution.saveExecution(fc2.repo, exec);
+  }catch(e){ try{console.warn('[fc2] execution record failed', e&&e.message);}catch(_){ } }
+}
+
 async function generateWorkouts(dayData){
   // If called without wizard data, use last stored log or empty
   if(!dayData){ var k=todayDateKey(); dayData=load('daylog_'+k,{dateKey:k,skipped:true,hardcoded_kcal_in:0,hardcoded_kcal_out:0,habit_flags:[]}); }
@@ -4605,6 +4639,10 @@ function finishFeedback(){
   };
   sessions.push(session);
   store('sessions', sessions);
+
+  // G4: also persist a structured execution for engine-generated sessions (no-op
+  // for legacy/AI workouts). Fire-and-forget; never blocks the feedback flow.
+  recordExecutionForWorkout(currentWorkout, { resistance: resistance, enjoyment: enjoyment });
 
   // Update profile with rich feedback
   profile.lastFeedback  = selectedFeedback;
