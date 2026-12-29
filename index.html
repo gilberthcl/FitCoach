@@ -3606,7 +3606,7 @@ function renderEquipList(){
       html += '<div class="list-row" style="cursor:pointer" onclick="toggleEquip(\''+ty.id+'\')">'
         + '<span class="row-main"><span class="row-title">'+name+'</span>'
         + '<span class="row-sub">'+(isOn?'Confirmado — se usará en tus sesiones':'Toca para confirmar que lo tienes')+'</span></span>'
-        + '<span class="row-end"><span class="tag '+(isOn?'positive':'neutral')+'">'+(isOn?'Sí':'—')+'</span></span></div>';
+        + '<span class="row-end"><span class="tag '+(isOn?'confirmed':'neutral')+'">'+(isOn?'Sí':'—')+'</span></span></div>';
     });
     html += '</div>';
   });
@@ -3632,6 +3632,46 @@ async function toggleEquip(typeId){
     }
   } catch(e){ console.warn('toggleEquip', e&&e.message); showToast('No se pudo guardar.'); return; }
   renderEquipList();
+}
+
+// ── Biblioteca: read-only catalog view with real status + eligibility ──
+var LIBRARY_MODALITY_LABELS = { strength:'Fuerza', calisthenics:'Calistenia', cardio:'Cardio', mobility:'Movilidad' };
+var LIBRARY_PATTERN_LABELS = { squat:'Sentadilla', hinge:'Bisagra', push:'Empuje', pull:'Tracción', core:'Core', carry:'Acarreo', conditioning:'Acondicionamiento', arms:'Brazos' };
+function openLibraryModal(){
+  var t=_trainingLib(); if(!t){ showToast('Biblioteca no disponible.'); return; }
+  renderLibraryList();
+  document.getElementById('library-modal').classList.add('active');
+}
+function renderLibraryList(){
+  var t=_trainingLib(); var cont=document.getElementById('library-list'); if(!t||!cont) return;
+  var exercises = t.catalog.EXERCISES || [];
+  var instances = [];
+  try { instances = t.inventory.readInstances(fc2.repo, {locationId:EQUIP_LOC})||[]; } catch(e){}
+  var allowUnreviewed = !!load('train_allow_unreviewed', false);
+  var byMod = {};
+  exercises.forEach(function(ex){ (byMod[ex.modality]=byMod[ex.modality]||[]).push(ex); });
+  var html='';
+  Object.keys(byMod).forEach(function(mod){
+    html += '<div class="eyebrow" style="margin:12px 0 6px">'+(LIBRARY_MODALITY_LABELS[mod]||mod)+'</div><div class="list">';
+    byMod[mod].forEach(function(ex){
+      var name=(ex.labels&&(ex.labels.es||ex.labels.en))||ex.exerciseId;
+      var elig = t.equipment.resolveEligibility(ex, instances, {requireConfirmed:true});
+      var selectable = t.equipment.contentSelectable(ex, {allowPendingContent:allowUnreviewed, allowSupervised:false});
+      // Status precedence: equipment first, then content/supervision, else available.
+      var tag, cls;
+      if(!elig.eligible){ tag='Falta equipo'; cls='neutral'; }
+      else if(ex.supervisionRequired){ tag='Requiere supervisión'; cls='pending'; }
+      else if(ex.contentStatus!=='active' && !allowUnreviewed){ tag='Pendiente de revisión'; cls='neutral'; }
+      else { tag='Disponible'; cls='confirmed'; }
+      var meta=(LIBRARY_PATTERN_LABELS[ex.pattern]||ex.pattern);
+      if(ex.contentStatus!=='active') meta += ' · guía sin revisar';
+      html += '<div class="list-row"><span class="row-main"><span class="row-title">'+name+'</span>'
+        + '<span class="row-sub">'+meta+'</span></span>'
+        + '<span class="row-end"><span class="tag '+cls+'">'+tag+'</span></span></div>';
+    });
+    html += '</div>';
+  });
+  cont.innerHTML = html || '<p class="caption">No hay ejercicios en la biblioteca.</p>';
 }
 
 function buildSessionRequestFromProfile(opts){
@@ -6492,6 +6532,7 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
         <button class="choice" id="trmode-mixed" onclick="setTrainMode('mixed')">Mixto</button>
       </div>
       <button class="btn btn-secondary btn-block" style="margin-top:12px" onclick="openEquipModal()">Mi equipamiento <span id="equip-count" class="tag neutral" style="margin-left:6px"></span></button>
+      <button class="btn btn-secondary btn-block" style="margin-top:8px" onclick="openLibraryModal()">Biblioteca de ejercicios</button>
       <div class="panel" style="margin-top:12px">
         <div class="detail-row" style="align-items:flex-start">
           <span class="row-main" style="flex:1">
@@ -6586,6 +6627,16 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
     <div class="wm-sub">Marca lo que tienes y puedes usar con seguridad. Confírmalo solo tras verificarlo físicamente; las sesiones de gimnasio usan únicamente el equipo confirmado.</div>
     <div id="equip-list" style="margin-top:8px"></div>
     <button class="btn btn-primary btn-lg" style="margin-top:14px" onclick="closeEquipModal()">Listo</button>
+  </div>
+</div>
+
+<!-- BIBLIOTECA DE EJERCICIOS (2.1) -->
+<div class="weight-modal" id="library-modal">
+  <div class="weight-modal-card" style="max-height:86vh;overflow:auto;text-align:left">
+    <div class="wm-title">Biblioteca de ejercicios</div>
+    <div class="wm-sub">Lo que el entrenador puede programar según tu equipo confirmado y tu configuración. "Pendiente de revisión" = la guía todavía no ha sido revisada por un profesional.</div>
+    <div id="library-list" style="margin-top:8px"></div>
+    <button class="btn btn-primary btn-lg" style="margin-top:14px" onclick="document.getElementById('library-modal').classList.remove('active')">Cerrar</button>
   </div>
 </div>
 

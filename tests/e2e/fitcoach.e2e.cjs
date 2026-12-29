@@ -466,6 +466,38 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 14: Biblioteca reflects real content status + equipment eligibility (§13) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
+      name: 'Lib User', onboardingComplete: true, level: 'beginner', apiKey: ''
+    })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      await window._ensureDefaultLocation();
+      const n = (h, s) => h.split(s).length - 1;
+      window.store('train_allow_unreviewed', false);
+      window.openLibraryModal();
+      const strict = document.getElementById('library-list').innerHTML;
+      window.store('train_allow_unreviewed', true);
+      await window.toggleEquip('dumbbells');
+      window.renderLibraryList();
+      const after = document.getElementById('library-list').innerHTML;
+      return {
+        rows: n(strict, 'list-row'),
+        strictAvail: n(strict, '>Disponible<'),
+        strictNeedEquip: n(strict, 'Falta equipo'),
+        afterAvail: n(after, '>Disponible<'),
+      };
+    });
+    check('Biblioteca: lists the catalog', r.rows >= 20);
+    check('Biblioteca: strict gate + no equipment ⇒ nothing shown as available', r.strictAvail === 0 && r.strictNeedEquip >= 1);
+    check('Biblioteca: confirming equipment + override surfaces available exercises', r.afterAvail >= 1);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
