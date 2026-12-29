@@ -145,6 +145,15 @@ export const EXERCISES = Object.freeze([
 const EX_BY_ID = new Map(EXERCISES.map(e => [e.exerciseId, e]));
 export function getExercise(id) { return EX_BY_ID.get(id) || null; }
 
+// Floor movements: universally-known, trivially-safe low-impact movements (a march
+// in place, an easy walk) that need no licensed media or biomechanical review. They
+// are exempt from the content-readiness gate the way they are already exempt from the
+// equipment gate, so a safe baseline session (warmup/cardio/cooldown) is always
+// programmable even before reviewed exercise media exists. NOT an exemption for any
+// loaded, skilled, or supervised movement — those stay gated.
+export const FLOOR_EXERCISE_IDS = Object.freeze(new Set(['march_in_place', 'walk_easy']));
+export function isFloorExercise(id) { return FLOOR_EXERCISE_IDS.has(id); }
+
 export function isCardio(exerciseOrId) {
   const e = typeof exerciseOrId === 'string' ? getExercise(exerciseOrId) : exerciseOrId;
   return !!e && e.movementType === MovementType.CARDIO;

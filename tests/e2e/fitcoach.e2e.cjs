@@ -533,6 +533,53 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 16: AI generation routed through the engine — no bypass (F1) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'AI User', onboardingComplete: true, level: 'beginner', apiKey: 'sk-ant-test', minutesPerSession: 40 }));
+      localStorage.setItem('fc_train_allow_unreviewed', 'true');
+      localStorage.setItem('fc_train_mode', 'calisthenics');
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // adversarial AI output: a valid variant, one with an unknown id + no cardio,
+      // one smuggling a forbidden kcal field
+      const fake = { variants: [
+        { type:'training', note:'A', blocks:[
+          {phase:'warmup',exerciseId:'march_in_place',durationSec:120},
+          {phase:'work',exerciseId:'pushup',sets:3,reps:10,restSec:60},
+          {phase:'work',exerciseId:'walk_easy',durationSec:600},
+          {phase:'cooldown',exerciseId:'walk_easy',durationSec:120}]},
+        { type:'training', note:'B', blocks:[
+          {phase:'warmup',exerciseId:'march_in_place',durationSec:120},
+          {phase:'work',exerciseId:'TOTALLY_FAKE_ID',sets:3,reps:10,restSec:60},
+          {phase:'cooldown',exerciseId:'walk_easy',durationSec:120}]},
+        { type:'training', note:'C', blocks:[
+          {phase:'work',exerciseId:'squat',sets:3,reps:12,restSec:60,kcal:300},
+          {phase:'work',exerciseId:'march_in_place',durationSec:500}]} ] };
+      window.fetch = async () => ({ ok:true, json: async () => ({ content:[{ text: JSON.stringify(fake) }] }) });
+      await window.generateWorkouts({ dateKey: '2026-12-29' });
+      const bundle = window.load('today_workouts', null);
+      const wos = (bundle && bundle.workouts) || [];
+      const t = window.fc2.lib.training;
+      return {
+        count: wos.length,
+        allCardio: wos.every(w => w.cardio && w.cardio.length >= 1),
+        allPlan: wos.every(w => !!w._plan),
+        noFakeId: wos.every(w => (w._plan.blocks || []).every(b => !!t.catalog.getExercise(b.exerciseId))),
+        noForbidden: wos.every(w => (w._plan.blocks || []).every(b => !('kcal' in b))),
+      };
+    });
+    check('F1: every AI variant is rendered through a validated engine plan', r.count >= 1 && r.allPlan);
+    check('F1: unknown exercise ids from the model never survive', r.noFakeId);
+    check('F1: forbidden fields (kcal) smuggled by the model are stripped', r.noForbidden);
+    check('§14: every AI-generated variant still carries mandatory cardio', r.allCardio);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

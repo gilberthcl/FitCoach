@@ -3738,6 +3738,18 @@ async function generateOfflineWorkout(opts){
   catch(e){ console.error('offline plan error', e); showToast('No se pudo generar la sesión local.'); return null; }
 }
 
+// The exercise menu the AI is allowed to pick from for THIS request — only what is
+// eligible (confirmed equipment) and selectable (content/supervision/experience
+// policy). This is how the AI path is bound to the same engine rules as offline (F1):
+// the model can only reference real catalog ids that pass the gate.
+function _eligibleMenuForPrompt(req){
+  var t=_trainingLib(); if(!t || !t.planner) return { strength:[], cardio:[] };
+  var pools;
+  try { pools = t.planner.eligiblePools(req); } catch(e){ return { strength:[], cardio:[] }; }
+  function desc(x){ var e=x.exercise; return { id:e.exerciseId, label:(e.labels&&e.labels.es)||e.exerciseId, pattern:e.pattern, movement:e.movementType }; }
+  return { strength:(pools.strength||[]).map(desc), cardio:(pools.cardio||[]).map(desc) };
+}
+
 // Persist a canonical EXECUTION record for an engine-generated session (G4). We
 // record the plan that was performed and the session RPE; per-set reps/load stay
 // null (NOT measured — never inferred from the timer), and cardio bouts carry the
@@ -3838,9 +3850,16 @@ async function generateWorkouts(dayData){
   else if(lastEnjoy <= 3) adaptRule = 'CAMBIAR EJERCICIOS: no le gustó el último workout (gusto '+lastEnjoy+'/10). Priorizar variedad y ejercicios más dinámicos aunque sea nivel similar.';
   else adaptRule = 'PROGRESIÓN SUAVE: último workout bien (dificultad '+lastResist+'/10, gusto '+lastEnjoy+'/10). Agregar 1 rep por ejercicio, mismo nivel general.';
 
-  var exList = profile.level==='beginner'
-    ? 'Warmup: Marcha en el Lugar, Círculos con los Brazos, Giros de Torso, Rodillas Altas, Hip Circles. Main: Flexiones en la Pared, Flexiones en Rodillas, Sentadillas, Puente de Glúteos, Plancha Frontal, Bird-Dog, Superman, Dead Bug, Crunches Oblicuos, Reversa Crunch, Elevaciones de Pantorrilla, Patadas de Burro, Elevaciones Laterales de Pierna, Flutter Kicks, Inchworm. Cooldown: Postura del Niño, Estiramiento de Isquiotibiales, Estiramiento de Pecho, Estiramiento de Pantorrilla.'
-    : 'Warmup: Marcha en el Lugar, Círculos con los Brazos, Giros de Torso, Rodillas Altas, Jumping Jacks suaves, Inchworm. Main: Flexiones Estándar, Flexiones Agarre Ancho, Flexiones Diamante, Sentadillas con Salto, Zancadas Reversas, Zancadas Frontales, Mountain Climbers, Plancha Lateral, Dips en Silla, Step-Ups, Split Squat, Puente Glúteo Una Pierna, Bicicleta Abdominal, Tijeras, Patadas Flutter, Twist Ruso, Jumping Jacks, Burpees, Sentadilla Sumo, Crunches Oblicuos, Reversa Crunch, Dead Bug, Superman, Patadas de Burro. Cooldown: Postura del Niño, Estiramiento de Isquiotibiales, Estiramiento de Pecho, Estiramiento de Pantorrilla, Twist Espinal.';
+  // Engine request + the eligible exercise menu the AI must choose from (F1: the AI
+  // is bound to the same catalog + equipment + content gate as the offline path).
+  var aiReq = buildSessionRequestFromProfile({});
+  var menu = aiReq ? _eligibleMenuForPrompt(aiReq) : { strength:[], cardio:[] };
+  var menuText = 'STRENGTH / CALISTHENICS (use the exerciseId exactly as written):\n'
+    + (menu.strength.length ? menu.strength.map(function(m){return '- '+m.id+'  ('+m.label+', '+m.pattern+')';}).join('\n')
+       : '(none available for this mode/equipment/policy — build variants from warmup + cardio + cooldown only)')
+    + '\nCARDIO (use the exerciseId exactly):\n'
+    + (menu.cardio.length ? menu.cardio.map(function(m){return '- '+m.id+'  ('+m.label+')';}).join('\n') : '- march_in_place  (Marcha en el lugar)')
+    + '\nFLOOR (always allowed): march_in_place (warmup or cardio), walk_easy (cooldown or cardio)';
 
   var prompt = [
     'You are a personal trainer creating safe, adaptable workout programs. Prioritize technique, tolerance and recovery over weight loss. Never prescribe exercise to compensate for food or to hit a calorie burn.',
@@ -3882,31 +3901,24 @@ async function generateWorkouts(dayData){
     '5. Balance the body across sessions (legs, push, pull, core) and include gentle mobility.',
     '6. Never prescribe exercise to compensate for food, and never promise a specific calorie burn.',
     '',
-    '## AVAILABLE EXERCISES',
-    exList,
+    '## EXERCISE MENU (choose exerciseId values ONLY from this list)',
+    menuText,
     '',
-    '## REQUIRED OUTPUT',
-    'Generate EXACTLY 3 workout variants. Each must:',
-    '- Have different exercise selection (not just the same exercises with different reps)',
-    '- Have a descriptive Spanish title and 1-sentence motivational description',
-    '- Include focusArea: one of "Upper Body", "Lower Body", "Full Body", "Core"',
-    '- Have 3-4 warmup exercises, 4-6 main exercises, 2-3 cooldown exercises',
-    '- estimatedKcal is an optional rough estimate only; never a goal and never a reason to pick exercises',
-    '- Variant 1: matches the REQUIRED focus area exactly',
-    '- Variant 2: Full Body, balanced across movement patterns (legs, push, pull, core)',
-    '- Variant 3: either Core focus or a fun/varied mix the athlete might enjoy more',
+    '## REQUIRED OUTPUT — 3 engine session plans',
+    'Return EXACTLY 3 DISTINCT variants. Each variant is a session plan object:',
+    '{ "type":"training", "note":"<short Spanish coaching note, <=240 chars>", "blocks":[ ...blocks ] }',
+    'Each block is: { "phase":"warmup"|"work"|"cooldown", "exerciseId":"<from the menu>", "sets":<1-6>, "reps":<1-30>, "durationSec":<10-3600>, "restSec":<0-600> }',
+    'Block rules:',
+    '- Use exerciseId values ONLY from the menu above. NEVER invent an id and NEVER use a display name as the id.',
+    '- A reps exercise: provide sets + reps + restSec (omit durationSec). A cardio/timed exercise: provide durationSec (omit sets/reps).',
+    '- Structure each variant as: 1 warmup (march_in_place, durationSec 120-240), then 2-4 work strength blocks taken from the STRENGTH menu (omit these if the strength menu is empty), then EXACTLY ONE cardio work block (phase "work", a CARDIO menu id or march_in_place, durationSec 300-900), then 1 cooldown (walk_easy, durationSec 120-180).',
+    '- The single cardio WORK block is MANDATORY in every variant.',
+    '- Keep estimated total time near the target session length ('+(profile.minutesPerSession||30)+' min). Honor the rotation guidance, injuries and confirmed restrictions.',
+    '- NEVER include calories, kcal, deficit, compensation, targetDate or deadline fields. No escalation from a single session.',
+    '- Make the 3 variants genuinely different in exercise selection where the menu allows.',
     '',
-    '## STRICT JSON FORMAT (no markdown, no explanation, only valid JSON)',
-    '{"workouts":[',
-    '  {',
-    '    "title":"string","description":"string","focusArea":"string","estimatedKcal":230,',
-    '    "warmup":[{"name":"string","duration":60,"description":"string"}],',
-    '    "exercises":[{"name":"string","sets":3,"reps":12,"restSeconds":45,"tip":"string","modification":"string"}],',
-    '    "cooldown":[{"name":"string","duration":45,"description":"string"}],',
-    '    "coachNote":"string"',
-    '  }',
-    ']}',
-    'Use EXACTLY the exercise names from the AVAILABLE EXERCISES list. All text in Spanish. IMPORTANT: never use emojis or pictographic characters anywhere in the JSON.',
+    '## STRICT JSON ONLY (no markdown, no prose): { "variants": [ <plan>, <plan>, <plan> ] }',
+    'All note text in Spanish. Never use emojis or pictographic characters anywhere in the JSON.',
   ].join('\n');
 
   try {
@@ -3943,16 +3955,35 @@ async function generateWorkouts(dayData){
     var jsonMatch = rawText.match(/{[\s\S]*}/);
     if(!jsonMatch) throw new Error('No JSON found in response');
     var parsed = JSON.parse(jsonMatch[0]);
-    var workouts = parsed.workouts || parsed;
-    if(!Array.isArray(workouts)) workouts = [workouts];
-    workouts = deepStripEmoji(workouts);
-    workouts = _scrubAiContent(workouts);  // strip compensatory/deficit fields + XSS-sanitize
+    var variants = parsed.variants || parsed.workouts || parsed;
+    if(!Array.isArray(variants)) variants = [variants];
+    variants = deepStripEmoji(variants);
 
-    // Cache
-    var bundle = { workouts: workouts, generatedAt: new Date().toISOString() };
+    // F1: every AI variant goes through the ONE validated orchestrator. planSession
+    // accepts a valid plan, else repairs once, else returns a safe local plan — so
+    // nothing the model emits can bypass the catalog, equipment, content gate,
+    // restrictions, bounds or the mandatory cardio rule. The engine IS the scrub.
+    var tlib=_trainingLib();
+    var workouts=[], anyRepaired=false, anyLocal=false;
+    variants.slice(0,3).forEach(function(v){
+      try{
+        var out=tlib.planner.planSession(aiReq, v);
+        if(out.repaired) anyRepaired=true;
+        if(out.provenance==='local') anyLocal=true;
+        workouts.push(planToLegacyWorkout(out.plan));
+      }catch(e){ console.warn('variant rejected', e&&e.message); }
+    });
+    if(!workouts.length){
+      var loc=tlib.planner.planSession(aiReq, null);
+      workouts.push(planToLegacyWorkout(loc.plan)); anyLocal=true;
+    }
+
+    var bundle = { workouts: workouts, generatedAt: new Date().toISOString(), provenance:(anyLocal?'mixed':'ai') };
     store('today_workouts', bundle);
 
     hideGenOverlay();
+    if(anyLocal) showToast('Variantes validadas por el motor; alguna se generó localmente por seguridad.');
+    else if(anyRepaired) showToast('Variantes ajustadas por el motor de seguridad.');
     showPicker(workouts);
 
   } catch(e) {

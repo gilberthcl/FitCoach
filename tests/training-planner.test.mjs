@@ -185,3 +185,29 @@ test('fingerprint changes with mode and with equipment availability', () => {
   const c = makeRequest({ mode: Mode.GYM, instances: busy, policy: DEV });
   assert.notEqual(requestFingerprint(a), requestFingerprint(c));
 });
+
+// ── Floor-content exemption (G2-UX): a baseline session is programmable even before
+// reviewed media exists; everything non-floor stays gated under strict policy. ──
+test('strict policy: floor-only AI plan validates; a pending strength exercise does not', () => {
+  const strictReq = makeRequest({ mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29', policy: { allowPendingContent: false } });
+  const floorPlan = { type: PlanType.TRAINING, note: 'base', blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'march_in_place', durationSec: 600 },
+    { phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: 120 },
+  ] };
+  assert.equal(validateAiPlan(floorPlan, strictReq).valid, true, 'floor movements pass the content gate');
+
+  const strengthPlan = { type: PlanType.TRAINING, note: 'x', blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'pushup', sets: 3, reps: 10, restSec: 60 },
+    { phase: Phase.WORK, exerciseId: 'march_in_place', durationSec: 600 },
+    { phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: 120 },
+  ] };
+  const v = validateAiPlan(strengthPlan, strictReq);
+  assert.equal(v.valid, false, 'a non-floor pending exercise is still gated under strict policy');
+  assert.ok(v.errors.some(e => /content not ready/.test(e)));
+
+  // same strength plan is accepted once the personal-use override is on
+  const openReq = makeRequest({ mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29', policy: { allowPendingContent: true } });
+  assert.equal(validateAiPlan(strengthPlan, openReq).valid, true);
+});

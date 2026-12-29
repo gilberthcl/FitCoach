@@ -12,7 +12,7 @@
 //    progression is bounded and based on actual prior performance.
 //  - Works fully offline with no API key (fixes F5).
 
-import { EXERCISES, getExercise, MovementType, Modality, Pattern } from './catalog.mjs';
+import { EXERCISES, getExercise, MovementType, Modality, Pattern, isFloorExercise } from './catalog.mjs';
 import { resolveEligibility, eligibleExercises } from './equipment.mjs';
 import {
   Mode, Phase, Provenance, PlanType, makeBlock, makePlan,
@@ -190,7 +190,7 @@ function semanticErrors(plan, req) {
     if (b.instanceId != null && !req.instances.find(x => x.id === b.instanceId)) errors.push(`${where} unknown instanceId`);
 
     if (ex.supervisionRequired && !req.policy.allowSupervised) errors.push(`${where} requires supervision: ${ex.exerciseId}`);
-    if (ex.contentStatus === 'pending' && !req.policy.allowPendingContent) errors.push(`${where} content not ready: ${ex.exerciseId}`);
+    if (!isFloorExercise(ex.exerciseId) && ex.contentStatus === 'pending' && !req.policy.allowPendingContent) errors.push(`${where} content not ready: ${ex.exerciseId}`);
     if (ex.contentStatus === 'inactive') errors.push(`${where} content inactive: ${ex.exerciseId}`);
 
     if (ex.movementType === MovementType.REPS) {
@@ -229,7 +229,7 @@ export function repairAiPlan(raw, req) {
     if (!ex || !okRestriction(ex)) continue;
     if (!resolveEligibility(ex, req.instances, policy).eligible) continue;
     if (ex.supervisionRequired && !req.policy.allowSupervised) continue;
-    if (ex.contentStatus === 'pending' && !req.policy.allowPendingContent) continue;
+    if (!isFloorExercise(ex.exerciseId) && ex.contentStatus === 'pending' && !req.policy.allowPendingContent) continue;
     if (ex.contentStatus === 'inactive') continue;
     const phase = [Phase.WARMUP, Phase.WORK, Phase.COOLDOWN].includes(b.phase) ? b.phase : Phase.WORK;
     if (ex.movementType === MovementType.REPS) {

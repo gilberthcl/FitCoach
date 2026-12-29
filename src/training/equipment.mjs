@@ -7,7 +7,7 @@
 // `confirmationStatus:'pending'` is the default and is NOT eligible. Loads/units
 // are never invented — `loadScale.kind:'unknown'` is a first-class state.
 
-import { getEquipmentType, Capability } from './catalog.mjs';
+import { getEquipmentType, Capability, isFloorExercise } from './catalog.mjs';
 
 export const ConfirmationStatus = Object.freeze({ PENDING: 'pending', CONFIRMED: 'confirmed', UNKNOWN: 'unknown' });
 export const Condition = Object.freeze({ OK: 'ok', OUT_OF_SERVICE: 'out_of_service', NEEDS_CHECK: 'needs_check' });
@@ -125,8 +125,11 @@ export function resolveEligibility(exercise, instances = [], policy = {}) {
 export function contentSelectable(exercise, { allowPendingContent = false, maxExperience = null, allowSupervised = false } = {}) {
   if (!exercise) return { selectable: false, reasons: ['no exercise'] };
   const reasons = [];
+  // Floor movements (march/easy walk) are trivially safe and need no reviewed media,
+  // so the content gate does not apply to them (it still gates everything else).
+  const floor = isFloorExercise(exercise.exerciseId);
   if (exercise.contentStatus === 'inactive') reasons.push('content inactive');
-  if (exercise.contentStatus === 'pending' && !allowPendingContent) reasons.push('content pending review/media');
+  if (!floor && exercise.contentStatus === 'pending' && !allowPendingContent) reasons.push('content pending review/media');
   if (exercise.supervisionRequired && !allowSupervised) reasons.push('supervision required');
   if (maxExperience) {
     const order = { new: 0, learning: 1, familiar: 2 };
