@@ -3462,7 +3462,7 @@ function renderHistory(){
     var dateStr = d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear();
     var feedClass = {easy:'easy',right:'right',hard:'hard'}[s.feedback]||'right';
     var feedTxt = {easy:' Muy fácil — ajuste en progreso',right:' Intensidad perfecta',hard:'‍ Muy difícil — se reducirá'}[s.feedback]||'';
-    var resistInfo = s.resistance ? ' · '+s.resistance+'/10 · '+( s.enjoyment||5)+'/10' : ''; html += '<div class="hist-session"><div class="hs-date">'+dateStr+(s.focusArea?' · '+(s.focusArea):'')+'</div><div class="hs-name">'+(s.title||'Sesión')+'</div><div class="hs-row"><div class="hs-chip"><strong>'+(s.exercises||0)+'</strong> ejercicios</div><div class="hs-chip"><strong>'+(s.duration||0)+'</strong> min</div><div class="hs-chip"><strong>'+(s.kcal||0)+'</strong> kcal</div></div><div class="hs-feedback '+feedClass+'">'+feedTxt+resistInfo+'</div></div>';
+    var resistInfo = (typeof s.resistance==='number') ? ' · '+s.resistance+'/10 · '+((typeof s.enjoyment==='number')?s.enjoyment+'/10':'sin registro') : ''; html += '<div class="hist-session"><div class="hs-date">'+dateStr+(s.focusArea?' · '+(s.focusArea):'')+'</div><div class="hs-name">'+(s.title||'Sesión')+'</div><div class="hs-row"><div class="hs-chip"><strong>'+(s.exercises||0)+'</strong> ejercicios</div><div class="hs-chip"><strong>'+(s.duration||0)+'</strong> min</div><div class="hs-chip"><strong>'+(s.kcal||0)+'</strong> kcal</div></div><div class="hs-feedback '+feedClass+'">'+feedTxt+resistInfo+'</div></div>';
   });
   cont.innerHTML = html;
 }
@@ -3857,7 +3857,11 @@ function _blockIsTimedHold(b){ return !_blockIsCardio(b) && !!b.durationSec && !
 
 function planToLegacyWorkout(plan){
   var t = _trainingLib(); var cat = t && t.catalog;
-  function label(id){ var e=cat&&cat.getExercise&&cat.getExercise(id); return (e&&e.labels&&(e.labels.es||e.labels.en))||id; }
+  // FC21-F01(3): NEVER echo an unknown exerciseId as a visible name. A tampered/stale plan
+  // could carry an attacker-controlled string as `exerciseId`; the old `||id` fallback turned
+  // it into a rendered "exercise name" (free-text authority leak). Unknown ids now resolve to
+  // a neutral local placeholder — the id text is never surfaced.
+  function label(id){ var e=cat&&cat.getExercise&&cat.getExercise(id); return (e&&e.labels&&(e.labels.es||e.labels.en))||'Ejercicio'; }
   function repsOf(b){ return typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||10; }
   var warm=[], main=[], cardio=[], cool=[];
   (plan.blocks||[]).forEach(function(b){
@@ -3901,6 +3905,18 @@ function _rehydrateWorkout(wo){
   if(!wo || typeof wo!=='object') return null;
   var plan = wo._plan;
   if(!plan || typeof plan!=='object' || typeof plan.type!=='string' || !Array.isArray(plan.blocks)) return null;
+  // FC21-F01(3): every block must reference a KNOWN catalog exercise. A cached plan whose
+  // blocks name unknown ids is untrusted (tampered/stale) → discard so the caller regenerates,
+  // rather than rebuild a session around attacker-controlled identifiers.
+  try{
+    var _cat = (_trainingLib()||{}).catalog;
+    if(_cat && typeof _cat.getExercise==='function'){
+      for(var bi=0; bi<plan.blocks.length; bi++){
+        var _b=plan.blocks[bi];
+        if(!_b || typeof _b.exerciseId!=='string' || !_cat.getExercise(_b.exerciseId)) return null;
+      }
+    } else { return null; }   // no catalog to validate against → cannot trust the cache
+  }catch(e){ return null; }
   try{
     var fresh = planToLegacyWorkout(plan);   // local text only; coachNote '', local description/title/focus
     if(!fresh) return null;
@@ -6871,7 +6887,15 @@ function renderWorkoutsPanel(){
   // Difficulty trend — last 10 sessions
   var last10=s.slice(-10);
   var trendHtml=last10.map(function(se,i){
-    var r=se.resistance||5;
+    // FC21-F04(3): an UNRATED session is not drawn as a fabricated 5/10 bar. It renders as a
+    // neutral empty marker ("—") so the trend never invents a difficulty that was never logged.
+    var r=(typeof se.resistance==='number')?se.resistance:null;
+    if(r==null){
+      return '<div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1" title="Sin registro">'
+        +'<div class="bar-fill" style="height:4px;width:100%;border-radius:4px;min-height:4px;background:var(--border,#ccc)"></div>'
+        +'<div style="font-size:9px;color:var(--text3)">'+(i+1)+'</div>'
+        +'</div>';
+    }
     var cls=r<=4?'good':r<=7?'ok':r<=8?'warn':'bad';
     var h=Math.round((r/10)*50);
     return '<div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1">'

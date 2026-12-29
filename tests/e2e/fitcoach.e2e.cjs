@@ -1510,6 +1510,75 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 39: FC21-F01(3) — a cached plan referencing an UNKNOWN exerciseId (tampered or
+  //    stale) is discarded, and planToLegacyWorkout never echoes a raw id as a visible name. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(() => {
+      const MARK = 'TOMA_2_PASTILLAS_EXTRA_HOY';
+      const plan = { id: 'p_tamper', type: 'strength', mode: 'calisthenics', blocks: [
+        { phase: 'main', exerciseId: MARK, sets: 3, reps: 10, restSec: 45 },
+        { phase: 'cardio', exerciseId: 'walk_easy', durationSec: 300 },
+      ] };
+      // planToLegacyWorkout must not surface the raw id as a name
+      const wo = window.planToLegacyWorkout(plan);
+      const names = [].concat((wo.warmup||[]).map(x=>x.name),(wo.exercises||[]).map(x=>x.name),(wo.cardio||[]).map(x=>x.name),(wo.cooldown||[]).map(x=>x.name));
+      const echoed = names.some(n => String(n).indexOf(MARK) !== -1);
+      // the cache-rehydration path must DISCARD a plan with an unknown exercise id
+      const re = window._rehydrateWorkout({ _plan: plan, title: 'x' });
+      const reList = window._rehydrateWorkoutList({ workouts: [{ _plan: plan }] });
+      return { echoed, reIsNull: re === null, reListNull: reList === null };
+    });
+    check('F01(3): planToLegacyWorkout never echoes an unknown exerciseId as a visible name', !r.echoed);
+    check('F01(3): a cached plan with an unknown exercise id is discarded (regenerate, not render)', r.reIsNull && r.reListNull);
+    await ctx.close();
+  }
+
+  // ── Scenario 40: FC21-F05(2) — an EMPTY/invalid backup is refused BEFORE any mutation even
+  //    when secure storage IS available (the exact fourth-audit repro), keeping data intact. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Original User', onboardingComplete: true })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // seed existing data in the SECURE-backed store
+      window.store('profile', { name: 'Original User', onboardingComplete: true, pinHash: 'HASH123' });
+      window.store('sessions', [{ date: '2026-12-01', title: 'kept' }]);
+      const secureAvailable = window._secureBacked() === true;
+      const beforeName = window.load('profile', {}).name;
+      const beforeSess = (window.load('sessions', []) || []).length;
+      // the repro: an atomically-valid but SEMANTICALLY EMPTY bundle
+      let threw = false, msg = '';
+      try { await window._restoreBundle({ appName: 'FitCoach', bundleVersion: 3, legacy: {} }); }
+      catch (e) { threw = true; msg = e.message || ''; }
+      const afterName = window.load('profile', {}).name;
+      const afterSess = (window.load('sessions', []) || []).length;
+      const onboardingIntact = window.load('profile', {}).onboardingComplete === true;
+      const pinKept = window.load('profile', {}).pinHash === 'HASH123';
+      // a bundle with a valid completed profile is still accepted (no over-rejection)
+      let goodThrew = false;
+      try { await window._restoreBundle({ appName: 'FitCoach', bundleVersion: 3, legacy: { fc_profile: JSON.stringify({ name: 'Restored', onboardingComplete: true }) } }); }
+      catch (e) { goodThrew = true; }
+      const afterGoodName = window.load('profile', {}).name;
+      return { secureAvailable, threw, msg, beforeName, afterName, beforeSess, afterSess, onboardingIntact, pinKept, goodThrew, afterGoodName };
+    });
+    check('F05(2): secure storage IS available in this scenario (exercises the real commit path)', r.secureAvailable);
+    check('F05(2): an empty backup is REFUSED before mutation (throws)', r.threw);
+    check('F05(2): the existing profile is NOT wiped by the refused empty restore', r.beforeName === 'Original User' && r.afterName === 'Original User');
+    check('F05(2): existing sessions are preserved (no data loss)', r.beforeSess === 1 && r.afterSess === 1);
+    check('F05(2): onboarding + PIN state intact (no drop back to onboarding)', r.onboardingIntact && r.pinKept);
+    check('F05(2): a backup WITH a valid completed profile is still accepted (no over-rejection)', !r.goodThrew && r.afterGoodName === 'Restored');
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
