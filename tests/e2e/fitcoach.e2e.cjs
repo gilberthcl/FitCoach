@@ -1029,6 +1029,42 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 27: FC21-B02 — the player consumes ONLY engine-derived output, and the
+  //    start gate fails closed. Tampered picker arrays must not reach the player. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'User', onboardingComplete: true, apiKey: '', minutesPerSession: 30 }));
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(() => {
+      const req = window.buildSessionRequestFromProfile({});
+      const out = window.fc2.lib.training.planner.planSession(req, null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      // Tamper the picker wrapper's exercise arrays (as a stale/forged bundle could).
+      wo.exercises.push({ name: 'INJECTED_FAKE', sets: 99, reps: 99, restSeconds: 0 });
+      wo.cardio.push({ name: 'INJECTED_CARDIO', duration: 1 });
+      const chk = window._revalidateWorkoutPlan(wo);
+      const runWo = chk.ok ? window.planToLegacyWorkout(chk.plan) : null;
+      const reserialized = runWo ? JSON.stringify(runWo) : '';
+      const chkNoPlan = window._revalidateWorkoutPlan({ exercises: [], _plan: null });
+      return {
+        chkOk: chk.ok,
+        injectedLeaked: reserialized.includes('INJECTED_FAKE') || reserialized.includes('INJECTED_CARDIO'),
+        rederivedHasCardio: runWo ? runWo.cardio.length > 0 : false,
+        noPlanRefused: chkNoPlan.ok === false,
+      };
+    });
+    check('B02: a valid engine plan re-validates and start is allowed', r.chkOk === true);
+    check('B02: player consumes re-derived plan — tampered picker arrays are dropped', r.injectedLeaked === false);
+    check('B02: re-derived workout still carries the mandatory cardio block', r.rederivedHasCardio === true);
+    check('B02: a wrapper with no engine plan fails closed (start refused)', r.noPlanRefused === true);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

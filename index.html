@@ -3795,21 +3795,41 @@ function buildSessionRequestFromProfile(opts){
   var locationId = opts.locationId || load('train_location', null);
   var instances = [];
   try { instances = t.inventory.readInstances(fc2.repo, locationId ? {locationId:locationId} : {}) || []; } catch(e){ instances = []; }
-  // NOTE: confirmed medical restrictions are surfaced to the AI as context only. The
-  // offline engine accepts solely STRUCTURED excludes — we never auto-translate free
-  // text into exercise bans, so none are passed here; the offline pool is low-impact.
-  //
-  // Content gate: ONLY reviewed ("active") content is programmable. With no reviewed
-  // media the session is mobility + cardio (floor exception) only. The pending library
-  // can be enabled solely in a developer build (FC_DEV_TOOLS); the stored preference is
-  // ignored in the shipped app (FC21-H01) so config/cache/AI/import cannot open it.
+  // B02/INV-05: confirmed restrictions enter the DETERMINISTIC request (not AI-only), so
+  // they change the request fingerprint and are honored by the offline engine too. We pass
+  // each confirmed restriction as a structured object; any STRUCTURED excludes it carries
+  // (excludeExerciseIds / excludePatterns) are enforced by the engine's restrictionFilter.
+  // We still never auto-translate a free-text label into a clinical exercise ban — that
+  // inference is unsafe — but the restriction is now part of the request, and the offline
+  // pool is already the low-impact baseline (mobility + comfortable cardio).
   var allowUnreviewed = FC_DEV_TOOLS && !!load('train_allow_unreviewed', false);
   return t.session.makeRequest({
     mode: mode, locationId: locationId, instances: instances,
     timeBudgetMin: timeBudget, readiness: opts.readiness || null,
+    confirmedRestrictions: _structuredRestrictions(),
     restDay: !!opts.restDay, dateLocal: todayDateKey(),
     policy: { allowPendingContent: allowUnreviewed },
   });
+}
+
+// Confirmed restriction observations as structured engine inputs. Each carries its raw
+// label (context) plus any structured exclusions the user confirmed; plain-text-only
+// restrictions exclude nothing automatically (no clinical inference) but still enter the
+// request so the fingerprint changes and the plan records them.
+function _structuredRestrictions(){
+  if(!_fc2Ready()) return [];
+  try{
+    return fc2.repo.listByKind('observation').filter(function(r){
+      var d=r.data||{}; return (r.id||'').indexOf('obs_')===0 && (d.isRestriction || d.metric==='restriction');
+    }).map(function(r){
+      var d=r.data||{};
+      return {
+        rawLabel: String(d.rawLabel||d.originalValue||''),
+        excludeExerciseIds: Array.isArray(d.excludeExerciseIds)? d.excludeExerciseIds.slice() : [],
+        excludePatterns: Array.isArray(d.excludePatterns)? d.excludePatterns.slice() : [],
+      };
+    });
+  }catch(e){ return []; }
 }
 
 // FC21-M04: decide cardio vs. non-cardio by the catalog's movement type, NEVER by the
@@ -4011,6 +4031,23 @@ async function generateWorkouts(dayData){
     restDay: !!(dayData && dayData.restDay),
     readiness: (dayData && dayData.feeling === 'low') ? 'low' : (dayData && dayData.feeling === 'great' ? 'high' : null),
   });
+  // B02/INV-06: the DETERMINISTIC engine decides rest/blocked BEFORE we ever consult the
+  // model. If today is a rest day, or restrictions/equipment leave no safe session, we take
+  // the engine's rest/blocked plan and never spend (or trust) an AI call for it.
+  var tlibPre=_trainingLib();
+  if(aiReq && tlibPre && tlibPre.planner){
+    try{
+      var probe=tlibPre.planner.planSession(aiReq, null);
+      if(probe && probe.plan && (probe.plan.type==='rest' || probe.blocked)){
+        var woRest=planToLegacyWorkout(probe.plan);
+        store('today_workouts',{workouts:[woRest],generatedAt:new Date().toISOString(),provenance:'local',deterministic:true});
+        hideGenOverlay();
+        showToast(probe.blocked ? 'Hoy no hay una sesión segura compatible; se propone descanso.' : 'Hoy toca descanso según tu plan.');
+        showPicker([woRest]);
+        return;
+      }
+    }catch(e){ console.warn('deterministic pre-check failed', e&&e.message); }
+  }
   var menu = aiReq ? _eligibleMenuForPrompt(aiReq) : { strength:[], cardio:[] };
   var menuText = 'STRENGTH / CALISTHENICS (use the exerciseId exactly as written):\n'
     + (menu.strength.length ? menu.strength.map(function(m){return '- '+m.id+'  ('+m.label+', '+m.pattern+')';}).join('\n')
@@ -4311,24 +4348,31 @@ function startSelectedWorkout(){
     generateWorkouts(dd).catch(function(e){ hideGenOverlay(); showToast('Error: '+e.message); });
     return;
   }
-  wo.generatedAt = new Date().toISOString();
-  store('today_workout', wo);
-  currentWorkout = wo;
+  // B02/INV-08: the player consumes ONLY engine-derived output. Re-derive the legacy
+  // workout from the freshly-VALIDATED plan returned by the guard, so the steps that run
+  // come from the validated plan — never from the picker wrapper's (possibly stale or
+  // tampered) exercise arrays.
+  var runWo = planToLegacyWorkout(chk.plan);
+  runWo.generatedAt = new Date().toISOString();
+  store('today_workout', runWo);
+  currentWorkout = runWo;
   showTodayReady();
-  startPlayer(wo);
+  startPlayer(runWo);
 }
 
-// Final fail-closed guard before the player. Returns {ok, message?, rest?}.
+// Final fail-closed guard before the player. Returns {ok, message?, rest?, plan?}. The
+// engine MUST be present and the plan MUST validate against current state, or we refuse to
+// start. "Engine absent" is a broken build, not a license to run unvalidated content.
 function _revalidateWorkoutPlan(wo){
   var t=_trainingLib();
-  if(!t || !t.planner) return { ok:true };  // engine absent (degraded legacy build): don't hard-block
+  if(!t || !t.planner){ return { ok:false, message:'El motor de entrenamiento no está disponible; no puedo iniciar una sesión sin validarla.' }; }
   if(!wo || !wo._plan) return { ok:false, message:'Esta rutina es de una versión anterior; genero una nueva validada.' };
   if(wo._plan.type==='rest' || wo.isRest) return { ok:false, rest:true, message:'Hoy toca descanso; no hay sesión que iniciar.' };
   var req=buildSessionRequestFromProfile({});
-  if(!req) return { ok:true };
+  if(!req){ return { ok:false, message:'No se pudo preparar el contexto de validación; genero una nueva rutina.' }; }
   try{
     var r=t.planner.validatePlan(wo._plan, req);
-    if(r.valid) return { ok:true };
+    if(r.valid) return { ok:true, plan:wo._plan };
     console.warn('plan revalidation failed:', r.errors);
     return { ok:false, message:'Tu equipo o ajustes cambiaron; regenero una rutina compatible.' };
   }catch(e){ console.warn('plan revalidation error', e); return { ok:false, message:'No se pudo validar la rutina; genero una nueva.' }; }

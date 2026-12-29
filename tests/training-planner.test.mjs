@@ -186,6 +186,35 @@ test('fingerprint changes with mode and with equipment availability', () => {
   assert.notEqual(requestFingerprint(a), requestFingerprint(c));
 });
 
+// B02/INV-05: confirmed restrictions are part of the deterministic request, so the
+// fingerprint reflects the effective restriction set — and is independent of the order in
+// which restrictions are listed (two sessions with the same set reuse the same cache key).
+test('B02: fingerprint includes structured restrictions and is order-independent', () => {
+  const none = makeRequest({ mode: Mode.MIXED, instances: gymInstances, policy: DEV });
+  const r1 = makeRequest({ mode: Mode.MIXED, instances: gymInstances, policy: DEV,
+    confirmedRestrictions: [{ rawLabel: 'no leg press', excludeExerciseIds: ['leg_press'] }] });
+  const r2 = makeRequest({ mode: Mode.MIXED, instances: gymInstances, policy: DEV,
+    confirmedRestrictions: [{ rawLabel: 'no squat', excludePatterns: ['squat'] }, { rawLabel: 'no leg press', excludeExerciseIds: ['leg_press'] }] });
+  const r2reordered = makeRequest({ mode: Mode.MIXED, instances: gymInstances, policy: DEV,
+    confirmedRestrictions: [{ rawLabel: 'no leg press', excludeExerciseIds: ['leg_press'] }, { rawLabel: 'no squat', excludePatterns: ['squat'] }] });
+  assert.notEqual(requestFingerprint(none), requestFingerprint(r1), 'adding a restriction changes the key');
+  assert.notEqual(requestFingerprint(r1), requestFingerprint(r2), 'a different restriction set changes the key');
+  assert.equal(requestFingerprint(r2), requestFingerprint(r2reordered), 'same set, different order → same key');
+});
+
+// B02/INV-06: a free-text-only restriction (no structured excludes) must NOT silently
+// turn into a clinical exercise ban — it excludes nothing automatically — yet it still
+// enters the request and the engine still returns a valid, cardio-bearing plan.
+test('B02: free-text-only restriction bans nothing automatically but is in the request', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 30, policy: DEV,
+    confirmedRestrictions: [{ rawLabel: 'molestia lumbar ocasional', excludeExerciseIds: [], excludePatterns: [] }] });
+  assert.equal(req.confirmedRestrictions.length, 1);
+  const r = planSession(req, null);
+  assert.equal(r.plan.type, PlanType.TRAINING);
+  assert.equal(validatePlan(r.plan, req).valid, true);
+  assert.ok(hasCardioWorkBlock(r.plan), 'still has the mandatory cardio block');
+});
+
 // ── Floor-content exemption (G2-UX): a baseline session is programmable even before
 // reviewed media exists; everything non-floor stays gated under strict policy. ──
 test('strict policy: floor-only AI plan validates; a pending strength exercise does not', () => {

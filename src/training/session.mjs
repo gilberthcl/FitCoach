@@ -44,9 +44,17 @@ export function requestFingerprint(req) {
   const instSig = req.instances
     .map(i => [i.id, i.typeId, i.confirmationStatus, i.condition, i.availableNow, (i.capabilitiesConfirmed || []).slice().sort().join('|')].join(':'))
     .sort();
+  // Restrictions may be plain strings or structured {rawLabel, excludeExerciseIds,
+  // excludePatterns}; fold each to a stable signature so the fingerprint is order- and
+  // shape-independent and changes whenever the effective restriction set changes.
+  const rxSig = (req.confirmedRestrictions || []).map(r =>
+    (r && typeof r === 'object')
+      ? JSON.stringify([r.rawLabel || '', (r.excludeExerciseIds || []).slice().sort(), (r.excludePatterns || []).slice().sort()])
+      : String(r)
+  ).sort();
   const payload = JSON.stringify({
     d: req.dateLocal, m: req.mode, l: req.locationId, t: req.timeBudgetMin,
-    r: readinessBucket(req.readiness), rx: req.confirmedRestrictions.slice().sort(),
+    r: readinessBucket(req.readiness), rx: rxSig,
     rest: req.restDay, inst: instSig, cat: req.catalogRevision, pol: req.policyVersion,
     pp: !!req.policy.allowPendingContent, sup: !!req.policy.allowSupervised, xp: req.policy.maxExperience || '',
   });
