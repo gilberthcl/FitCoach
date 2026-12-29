@@ -580,6 +580,32 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 17: per-set reps capture → execution record (G4, honest actuals) ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Rep User', onboardingComplete: true, level: 'beginner', apiKey: '' }));
+      localStorage.setItem('fc_train_allow_unreviewed', 'true');
+      localStorage.setItem('fc_train_mode', 'calisthenics');
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const wo = await window.generateOfflineWorkout({});
+      // user enters reps for the first exercise's first two sets, leaves the rest blank
+      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 7, setLog: { '0:1': 7, '0:2': 8 } });
+      const t = window.fc2.lib.training;
+      const execs = await t.execution.readExecutions(window.fc2.repo);
+      const last = execs[execs.length - 1];
+      const reps = (last.sets || []).map(s => s.actualReps);
+      return { entered: reps.filter(v => typeof v === 'number'), blanks: reps.filter(v => v === null).length, total: reps.length };
+    });
+    check('G4: entered per-set reps are recorded as actuals', r.entered.length === 2 && r.entered[0] === 7 && r.entered[1] === 8);
+    check('G4: un-entered sets stay null (never inferred from the timer)', r.blanks === r.total - 2);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

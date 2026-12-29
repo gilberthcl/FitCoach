@@ -1613,7 +1613,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
       <div class="timer-giant" id="timer-giant">0:00</div>
       <div class="timer-series-info" id="timer-series-info">Serie 1 de 3</div>
       <div class="series-dots" id="series-dots"></div>
-      <div class="reps-display" id="reps-display">Objetivo: <strong id="reps-target">10</strong> reps</div>
+      <div class="reps-display" id="reps-display">Objetivo: <strong id="reps-target">10</strong> reps <label style="margin-left:8px;font-size:13px;color:var(--text3)">Hechas: <input id="reps-done-input" type="number" inputmode="numeric" min="0" max="99" placeholder="—" style="width:54px;padding:2px 6px;border:1px solid var(--border);border-radius:var(--rxs);background:var(--surface);color:var(--text);font-size:14px" aria-label="Repeticiones hechas (opcional)"></label></div>
     </div>
 
     <!-- Next up is now in player-controls bar -->
@@ -3762,17 +3762,22 @@ async function recordExecutionForWorkout(wo, meta){
     var plan=wo._plan;
     if(plan.type==='rest') return;   // nothing executed on a rest day
     var exec=t.execution.startExecution({ plan:plan, mode:plan.mode, locationId:plan.locationId });
-    (plan.blocks||[]).forEach(function(b, i){
+    var setLog=(meta&&meta.setLog)||playerSetLog||{};
+    var strengthIdx=-1;   // tracks reps-work blocks in order → matches the player's exIdx
+    (plan.blocks||[]).forEach(function(b){
       if(b.phase==='warmup' || b.phase==='cooldown') return;   // record working volume only
       if(b.type==='cardio' || (b.durationSec && !b.sets)){
         t.execution.recordCardio(exec, { exerciseId:b.exerciseId, instanceId:b.instanceId||null, activeDurationSec:b.durationSec||null });
       } else {
+        strengthIdx++;
         var sets=b.sets||1;
         for(var s=0;s<sets;s++){
+          var logged=setLog[strengthIdx+':'+(s+1)];
           t.execution.recordSet(exec, {
             exerciseId:b.exerciseId, instanceId:b.instanceId||null, setIndex:s,
             plannedReps:(typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||null),
-            actualReps:null, observedLoad:null,       // not measured this version
+            actualReps:(typeof logged==='number')?logged:null,   // user-entered; null = not measured
+            observedLoad:null,
           });
         }
       }
@@ -4231,11 +4236,13 @@ function buildPlayerSteps(wo){
   return steps;
 }
 
+var playerSetLog = {};   // "exIdx:setNum" -> actual reps entered (optional; null if left blank)
 function startPlayer(wo){
   playerSteps = buildPlayerSteps(wo);
   playerIdx = -1; // Start at -1 so countdown leads into step 0
   playerPaused = false;
   playerFeedback = null;
+  playerSetLog = {};
   workoutStartTime = Date.now();
 
   document.getElementById('ptb-title').textContent = wo.title||'Workout';
@@ -4348,6 +4355,9 @@ function runRepsStep(step){
   document.getElementById('timer-series-info').textContent = step.name;
   document.getElementById('reps-display').style.display='block';
   document.getElementById('reps-target').textContent = step.reps;
+  // Optional per-set reps capture — starts empty (blank ⇒ not measured, never inferred).
+  var rdi=document.getElementById('reps-done-input');
+  if(rdi){ var prev=playerSetLog[step.exIdx+':'+step.setNum]; rdi.value=(typeof prev==='number')?prev:''; rdi.placeholder=step.reps; }
 
   // Series dots
   var dotsHtml='';
@@ -4481,7 +4491,16 @@ function renderNextUp(){
   document.getElementById('nu-detail').textContent = nu && nu.type==='reps' ? (nu.totalSets+' series × '+nu.reps+' reps') : nu && nu.type==='timed' ? (nu.duration+'s') : '';
 }
 
+function _capturePlayerSet(){
+  var step = playerSteps[playerIdx];
+  if(!step || step.type!=='reps') return;
+  var inp=document.getElementById('reps-done-input');
+  if(!inp) return;
+  var v=parseInt(inp.value,10);
+  playerSetLog[step.exIdx+':'+step.setNum] = (Number.isFinite(v)&&v>=0&&v<=99)?v:null;
+}
 function nextStep(){
+  _capturePlayerSet();   // record any reps the user entered for the set just finished
   playerIdx++;
   runStep();
 }
