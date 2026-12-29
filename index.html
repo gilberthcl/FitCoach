@@ -3262,62 +3262,31 @@ function markWorkoutComplete(){
   if(modal) modal.classList.remove('active');
   var wo = currentWorkout;
   if(!wo){ showToast('No hay workout seleccionado'); return; }
-  var elapsed = 30;
-  var exCount = ((wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length);
-  var kcal    = (typeof wo.estimatedKcal==='number') ? wo.estimatedKcal : 0;  // no invented energy from time
-  var session = {
-    date: new Date().toISOString(),
-    workoutTitle: wo.title || 'Workout',
-    focusArea: wo.focusArea || 'Full Body',
-    duration: elapsed, exercises: exCount, kcal: kcal,
-    resistance: 5, enjoyment: 5, feedback: 'completed',
-  };
-  sessions.unshift(session);
-  if(sessions.length > 200) sessions.pop();
-  store('sessions', sessions);
-  // Mark completedAt so home shows completed state
-  var completed = Object.assign({}, wo, {
-    generatedAt: wo.generatedAt || new Date().toISOString(),
-    completedAt: new Date().toISOString(),
+  // B04: a tap on "ya lo hice" is NOT proof of performance. Delegate to the single truthful
+  // finalize with no fabricated duration/effort; it only counts the session if the player's
+  // recorded progress actually confirms the work.
+  finalizeCurrentExecution('marked', {}).then(function(res){
+    showToast(res && res.complete ? ' ¡Workout completado!' : 'Sesión registrada (no se pudo verificar que se completara; no cuenta como sesión).');
+    navTo('home');
+    initHome();
   });
-  store('today_workout', completed);
-  profile.totalSessions = (profile.totalSessions||0) + 1;
-  profile.weekDay = (profile.weekDay||1) + 1;
-  store('profile', profile);
-  showToast(' ¡Workout completado!');
-  // Navigate home and refresh
-  navTo('home');
-  initHome();
 }
 
 function confirmCompleteWorkout(){
-  if(!confirm('¿Marcar este workout como completado y salir?')) return;
+  if(!confirm('¿Terminar la sesión y salir?')) return;
   var pctrl = document.querySelector('.player-controls');
   if(pctrl) pctrl.style.display = 'none';
   stopAllTimers();
   hideRest();
-  var elapsed  = Math.round((Date.now() - (workoutStartTime||Date.now())) / 60000) || 1;
-  var wo       = currentWorkout || {};
-  var exCount  = ((wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length);
-  var session  = {
-    date: new Date().toISOString(),
-    workoutTitle: wo.title||'Workout', focusArea: wo.focusArea||'Full Body',
-    duration: elapsed, exercises: exCount, kcal: (wo&&typeof wo.estimatedKcal==='number')?wo.estimatedKcal:0,
-    resistance:5, enjoyment:5, feedback:'completed',
-  };
-  sessions.unshift(session);
-  if(sessions.length > 200) sessions.pop();
-  store('sessions', sessions);
-  store('today_workout', Object.assign({}, wo, {
-    generatedAt: wo.generatedAt||new Date().toISOString(),
-    completedAt: new Date().toISOString(),
-  }));
-  profile.totalSessions = (profile.totalSessions||0) + 1;
-  profile.weekDay = (profile.weekDay||1) + 1;
-  store('profile', profile);
-  showToast(' ¡Workout completado!');
-  navTo('home');
-  initHome();
+  // B04: exiting the player early is not a false "completed". Record the REAL elapsed time
+  // (null if we have no start marker — never a made-up minimum) and let the single truthful
+  // finalize decide, from the player's actual progress, whether this counts as complete.
+  var elapsedMin = workoutStartTime ? Math.round((Date.now()-workoutStartTime)/60000) : null;
+  finalizeCurrentExecution('exited', { durationMin: elapsedMin }).then(function(res){
+    showToast(res && res.complete ? ' ¡Sesión completada!' : 'Sesión guardada como incompleta (saliste antes de terminar el trabajo planificado).');
+    navTo('home');
+    initHome();
+  });
 }
 
 function closeResumeAndRegenerate(){
@@ -3904,10 +3873,13 @@ function _eligibleMenuForPrompt(req){
 async function recordExecutionForWorkout(wo, meta){
   try{
     var t=_trainingLib();
-    if(!t || !t.execution || !wo || !wo._plan || !_fc2Ready()) return;
+    if(!t || !t.execution || !wo || !wo._plan || !_fc2Ready()) return null;
     var plan=wo._plan;
-    if(plan.type==='rest') return;   // nothing executed on a rest day
-    var exec=t.execution.startExecution({ plan:plan, mode:plan.mode, locationId:plan.locationId });
+    if(plan.type==='rest') return null;   // nothing executed on a rest day
+    var exec=t.execution.startExecution({ plan:plan, planId:plan.id||null, mode:plan.mode, locationId:plan.locationId });
+    // B04: stable, resume-safe execution id per plan instance → saveExecution overwrites
+    // idempotently instead of fabricating a second record if the session is finalized twice.
+    if(plan.id) exec.id='exec_'+plan.id;
     var setLog=(meta&&meta.setLog)||playerSetLog||{};
     var prog=(meta&&meta.progress)||playerProgress||null;
     // FC21-H04: record ONLY what the user actually reached/performed. Without player
@@ -3954,9 +3926,76 @@ async function recordExecutionForWorkout(wo, meta){
     // Honest status: 'complete' ONLY if the session ran to its end AND every planned work
     // block was genuinely performed. Anything else is 'incomplete' (never a false complete).
     var reachedEnd = prog ? !!prog.reachedEnd : false;
-    t.execution.finalize(exec, (reachedEnd && allWorkDone) ? 'complete' : 'incomplete');
+    var status = (reachedEnd && allWorkDone) ? 'complete' : 'incomplete';
+    t.execution.finalize(exec, status);
     await t.execution.saveExecution(fc2.repo, exec);
-  }catch(e){ try{console.warn('[fc2] execution record failed', e&&e.message);}catch(_){ } }
+    return status;   // B04: callers gate counters/streaks on the honest status
+  }catch(e){ try{console.warn('[fc2] execution record failed', e&&e.message);}catch(_){ } return null; }
+}
+
+// B04/H04/M04/L02: the ONE place a workout session is finalized. Every "finish/complete/
+// exit" path delegates here. It records a truthful structured execution (only what the
+// player actually tracked), derives completion from THAT (never from a tap), writes at most
+// one honest history row, and advances counters/streak ONLY for a genuinely-completed
+// session. No fabricated duration or effort — unknown stays unknown.
+//  reason: how it ended ('finished' | 'exited' | 'marked' | a feedback label).
+//  feedback: { resistance?, enjoyment?, durationMin? } — all optional, never defaulted.
+async function finalizeCurrentExecution(reason, feedback){
+  feedback = feedback || {};
+  var wo = currentWorkout;
+  if(!wo){ return { status:null, complete:false }; }
+  var hasResist = (typeof feedback.resistance==='number');
+  var hasEnjoy  = (typeof feedback.enjoyment==='number');
+
+  // 1) Honest structured execution (reads the player's real progress via the globals).
+  var status = await recordExecutionForWorkout(wo, {
+    resistance: hasResist ? feedback.resistance : null,
+    enjoyment:  hasEnjoy  ? feedback.enjoyment  : null,
+  });
+  // status: 'complete' | 'incomplete' | null (legacy/no-engine workout — cannot attest)
+  var complete = (status === 'complete');
+
+  // 2) At most one history row per execution/day. Duration/effort are recorded ONLY if
+  //    actually known; otherwise null (the UI renders "—", never a made-up number).
+  var durationMin = (typeof feedback.durationMin==='number' && feedback.durationMin>=0) ? feedback.durationMin : null;
+  var exCount = ((wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length);
+  var execId = (wo._plan && wo._plan.id) ? ('exec_'+wo._plan.id) : null;
+  var dayKey = todayDateKey();
+  var already = sessions.some(function(s){ return (execId && s.execId===execId) || (s._dayKey===dayKey && (s.title||s.workoutTitle)===(wo.title||'Sesión')); });
+  if(!already){
+    sessions.unshift({
+      date: new Date().toISOString(), _dayKey: dayKey, execId: execId,
+      title: wo.title||'Sesión', workoutTitle: wo.title||'Sesión',
+      focusArea: wo.focusArea||'Full Body',
+      feedback: reason, complete: complete, status: status||'unverified',
+      resistance: hasResist ? feedback.resistance : null,
+      enjoyment:  hasEnjoy  ? feedback.enjoyment  : null,
+      exercises: exCount, duration: durationMin, kcal: 0,
+      level: profile.level, weekDay: profile.weekDay||1, weight: profile.currentWeight,
+    });
+    if(sessions.length>200) sessions.pop();
+    store('sessions', sessions);
+  }
+
+  // 3) Counters/streak/level advance ONLY for a genuinely-completed session.
+  if(complete && !already){
+    if(hasResist) profile.lastResistance=feedback.resistance;
+    if(hasEnjoy)  profile.lastEnjoyment=feedback.enjoyment;
+    profile.lastFeedback=reason;
+    profile.totalSessions=(profile.totalSessions||0)+1;
+    profile.weekDay=(profile.weekDay||1)+1;
+    var lastDate=profile.lastSessionDate?new Date(profile.lastSessionDate):null;
+    var today=new Date();
+    profile.streak = lastDate ? (Math.floor((today-lastDate)/86400000)<=1 ? (profile.streak||0)+1 : 1) : 1;
+    profile.lastSessionDate=today.toISOString();
+    if(profile.level==='beginner' && profile.totalSessions>=20 && (!hasResist || feedback.resistance<=7) && reason!=='hard'){
+      profile.level='intermediate';
+      showToast(' ¡Has avanzado a nivel Intermedio! Nuevos ejercicios desbloqueados.');
+    }
+  }
+  store('today_workout', Object.assign({}, wo, { generatedAt: wo.generatedAt||new Date().toISOString(), completedAt: complete?new Date().toISOString():(wo.completedAt||null) }));
+  store('profile', profile);
+  return { status:status, complete:complete, already:already };
 }
 
 async function generateWorkouts(dayData){
@@ -4004,7 +4043,11 @@ async function generateWorkouts(dayData){
 
   // Recent sessions summary
   var recentSummary = sessions.slice(-5).map(function(s){
-    return s.title + ' (' + (s.focusArea||'Full Body') + ', dificultad:' + (s.resistance||5) + '/10, gusto:' + (s.enjoyment||5) + '/10)';
+    // B04/L02: never present an unrated session as a fabricated 5/10 to the model.
+    var rr=(typeof s.resistance==='number')?(s.resistance+'/10'):'sin registro';
+    var ee=(typeof s.enjoyment==='number')?(s.enjoyment+'/10'):'sin registro';
+    var st=(s.complete===false||s.status==='incomplete')?', incompleta':'';
+    return s.title + ' (' + (s.focusArea||'Full Body') + ', dificultad:' + rr + ', gusto:' + ee + st + ')';
   }).join(' | ');
 
   // Physical condition context (informational; intensity follows tolerance/recovery, NOT a BMI bracket).
@@ -4963,69 +5006,28 @@ function updateSliderColors(){
 
 function finishFeedback(){
   if(!selectedFeedback) return;
-  var elapsed = parseInt(document.getElementById('fb-time').textContent)||0;
-  var exCount = parseInt(document.getElementById('fb-ex').textContent)||0;
-  var kcal = parseInt(document.getElementById('fb-kcal').textContent)||0;
-  var resistance = parseInt(document.getElementById('resist-slider').value)||5;
-  var enjoyment  = parseInt(document.getElementById('enjoy-slider').value)||5;
-
-  // Save session with rich data
-  var session = {
-    date: new Date().toISOString(),
-    title: currentWorkout ? currentWorkout.title : 'Sesión',
-    focusArea: currentWorkout ? (currentWorkout.focusArea||'Full Body') : 'Full Body',
-    feedback: selectedFeedback,
-    resistance: resistance,
-    enjoyment: enjoyment,
-    exercises: exCount,
-    duration: elapsed,
-    kcal: kcal,
-    level: profile.level,
-    weekDay: profile.weekDay||1,
-    weight: profile.currentWeight,
-  };
-  sessions.push(session);
-  store('sessions', sessions);
-
-  // G4: also persist a structured execution for engine-generated sessions (no-op
-  // for legacy/AI workouts). Fire-and-forget; never blocks the feedback flow.
-  recordExecutionForWorkout(currentWorkout, { resistance: resistance, enjoyment: enjoyment });
-
-  // Update profile with rich feedback
-  profile.lastFeedback  = selectedFeedback;
-  profile.lastResistance = resistance;
-  profile.lastEnjoyment  = enjoyment;
-  profile.totalSessions  = (profile.totalSessions||0) + 1;
-  profile.weekDay        = (profile.weekDay||1) + 1;
-
-  // Streak
-  var lastDate = profile.lastSessionDate ? new Date(profile.lastSessionDate) : null;
-  var today = new Date();
-  if(lastDate){
-    var diff = Math.floor((today - lastDate) / 86400000);
-    profile.streak = diff <= 1 ? (profile.streak||0)+1 : 1;
-  } else {
-    profile.streak = 1;
-  }
-  profile.lastSessionDate = today.toISOString();
-
-  // Level progression: beginner → intermediate after 20 sessions AND resistance consistently manageable
-  if(profile.level==='beginner' && profile.totalSessions>=20 && resistance<=7 && selectedFeedback!=='hard'){
-    profile.level = 'intermediate';
-    showToast(' ¡Has avanzado a nivel Intermedio! Nuevos ejercicios desbloqueados.');
-  }
-
-  store('profile', profile);
-  selectedFeedback = null;
-
-  // Reset sliders for next time
-  var rs = document.getElementById('resist-slider'); if(rs) rs.value=5;
-  var es = document.getElementById('enjoy-slider');  if(es) es.value=5;
-  var rv = document.getElementById('resist-val');    if(rv) rv.textContent='5';
-  var ev = document.getElementById('enjoy-val');     if(ev) ev.textContent='5';
-
-  initHome();
-  showScreen('home');
+  var elapsed = parseInt(document.getElementById('fb-time').textContent);
+  var resistance = parseInt(document.getElementById('resist-slider').value);
+  var enjoyment  = parseInt(document.getElementById('enjoy-slider').value);
+  var fb = selectedFeedback;
+  // B04: the normal end-of-session path delegates to the single truthful finalize. The
+  // user's own effort/enjoyment ratings and the REAL elapsed time are passed through; the
+  // structured execution (not the fact that the feedback screen was reached) decides whether
+  // this counts as a completed session and advances the streak.
+  finalizeCurrentExecution(fb, {
+    resistance: Number.isFinite(resistance) ? resistance : undefined,
+    enjoyment:  Number.isFinite(enjoyment)  ? enjoyment  : undefined,
+    durationMin: Number.isFinite(elapsed) ? elapsed : undefined,
+  }).then(function(res){
+    if(res && res.status==='incomplete'){ showToast('Sesión guardada como incompleta: no se confirmó todo el trabajo planificado (incluido el cardio).'); }
+    selectedFeedback = null;
+    var rs = document.getElementById('resist-slider'); if(rs) rs.value=5;
+    var es = document.getElementById('enjoy-slider');  if(es) es.value=5;
+    var rv = document.getElementById('resist-val');    if(rv) rv.textContent='5';
+    var ev = document.getElementById('enjoy-val');     if(ev) ev.textContent='5';
+    initHome();
+    showScreen('home');
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -5975,7 +5977,7 @@ async function scoreAndGenerate(dayData){
   var lastFocus    = recentMuscles.length?recentMuscles[recentMuscles.length-1]:'Full Body';
   var rotation     = {'Upper Body':'Lower Body or Full Body','Lower Body':'Upper Body or Core','Core':'Upper Body or Lower Body','Full Body':'Upper Body or Lower Body'};
   var suggestedFocus = rotation[lastFocus]||'Full Body';
-  var recentSummary  = sessions.slice(-5).map(function(s){return s.title+' ('+( s.focusArea||'Full Body')+', dif:'+( s.resistance||5)+'/10, gusto:'+( s.enjoyment||5)+'/10)';}).join(' | ');
+  var recentSummary  = sessions.slice(-5).map(function(s){var rr=(typeof s.resistance==='number')?(s.resistance+'/10'):'s/registro';var ee=(typeof s.enjoyment==='number')?(s.enjoyment+'/10'):'s/registro';return s.title+' ('+( s.focusArea||'Full Body')+', dif:'+rr+', gusto:'+ee+((s.complete===false||s.status==='incomplete')?', incompleta':'')+')';}).join(' | ');
 
   // Recent day logs for weekly context
   var logKeys = load('daylog_keys',[]);

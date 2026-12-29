@@ -1065,6 +1065,79 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 28: FC21-B04 — execution truthfulness. Completion, counters and streak
+  //    derive ONLY from the structured execution, never from a tap; no fabricated duration
+  //    or effort; and finalizing twice is idempotent. ──
+  {
+    const mkProgress = `(plan) => { const rs={},cs={}; let si=-1,ci=-1; (plan.blocks||[]).forEach(b=>{ if(b.phase==='warmup'||b.phase==='cooldown')return; const t=window.fc2.lib.training.catalog.getExercise(b.exerciseId); const isC=t?t.movementType===window.fc2.lib.training.catalog.MovementType.CARDIO:(b.type==='cardio'); if(isC){ci++;cs[ci]=b.durationSec||0;}else{si++;rs[si]=b.sets||1;} }); return {reachedSets:rs,cardioActualSec:cs,reachedEnd:true}; }`;
+
+    // A) fully-performed session → counts once; finalizing twice is idempotent.
+    let ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', totalSessions: 0 })));
+    let p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    let rA = await p.evaluate(async (mkSrc) => {
+      const t = window.fc2.lib.training;
+      const full = eval(mkSrc);
+      const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      window.currentWorkout = wo; window.playerProgress = full(wo._plan); window.playerSetLog = {};
+      const r1 = await window.finalizeCurrentExecution('right', { resistance: 6, enjoyment: 7, durationMin: 25 });
+      const r2 = await window.finalizeCurrentExecution('right', { resistance: 6, enjoyment: 7, durationMin: 25 }); // repeat
+      const execs = t.execution.readExecutions(window.fc2.repo).filter(e => e.id === 'exec_' + wo._plan.id);
+      const rows = (window.sessions || []).filter(s => s.execId === 'exec_' + wo._plan.id);
+      return { complete: r1.complete, status: r1.status, total: window.profile.totalSessions, execCount: execs.length, rowCount: rows.length, dur: rows[0] && rows[0].duration, resist: rows[0] && rows[0].resistance, secondAlready: r2.already };
+    }, mkProgress);
+    check('B04: a fully-performed session is complete and counts as a session', rA.complete === true && rA.status === 'complete' && rA.total === 1);
+    check('B04: real duration/effort are recorded (no fabricated 30/5)', rA.dur === 25 && rA.resist === 6);
+    check('B04: finalizing twice is idempotent (one execution, one row, counted once)', rA.execCount === 1 && rA.rowCount === 1 && rA.secondAlready === true);
+    await ctx.close();
+
+    // B) cardio skipped → incomplete → does NOT count.
+    ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', totalSessions: 3 })));
+    p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    let rB = await p.evaluate(async (mkSrc) => {
+      const t = window.fc2.lib.training;
+      const full = eval(mkSrc);
+      const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      const prog = full(wo._plan); Object.keys(prog.cardioActualSec).forEach(k => { prog.cardioActualSec[k] = 2; }); // barely started cardio
+      window.currentWorkout = wo; window.playerProgress = prog; window.playerSetLog = {};
+      const r = await window.finalizeCurrentExecution('right', { resistance: 6, enjoyment: 7, durationMin: 20 });
+      const rows = (window.sessions || []).filter(s => s.execId === 'exec_' + wo._plan.id);
+      return { complete: r.complete, status: r.status, total: window.profile.totalSessions, rowComplete: rows[0] && rows[0].complete };
+    }, mkProgress);
+    check('B04: a skipped-cardio session is incomplete and does NOT advance the counter', rB.status === 'incomplete' && rB.complete === false && rB.total === 3);
+    check('B04: the history row is marked incomplete (not a false "completed")', rB.rowComplete === false);
+    await ctx.close();
+
+    // C) "ya lo hice" with no player progress → cannot attest → not counted, no fabrication.
+    ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', totalSessions: 5 })));
+    p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    let rC = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      window.currentWorkout = wo; window.playerProgress = null; window.playerSetLog = {};
+      const r = await window.finalizeCurrentExecution('marked', {});
+      const rows = (window.sessions || []).filter(s => s.execId === 'exec_' + wo._plan.id);
+      return { complete: r.complete, total: window.profile.totalSessions, dur: rows[0] && rows[0].duration, resist: rows[0] && rows[0].resistance };
+    });
+    check('B04: a tap with no tracked progress does not count as a session', rC.complete === false && rC.total === 5);
+    check('B04: no fabricated duration or effort when nothing was tracked', rC.dur === null && rC.resist === null);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
