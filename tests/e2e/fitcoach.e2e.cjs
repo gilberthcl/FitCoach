@@ -523,15 +523,15 @@ async function main() {
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
     const r = await p.evaluate(async () => {
       const wo = await window.generateOfflineWorkout({});
-      // Simulate a session the user ran to the end, performing every planned block.
+      // FC21-F03: simulate a session where the user EXPLICITLY confirmed every planned block.
       const fullProgress = (plan) => {
-        const rs = {}, cs = {}; let si = -1, ci = -1;
+        const confirmedSets = {}, cardioConfirmed = {}, cardioDeclaredSec = {}; let si = -1, ci = -1;
         (plan.blocks || []).forEach((b) => {
           if (b.phase === 'warmup' || b.phase === 'cooldown') return;
-          if (b.type === 'cardio' || (b.durationSec && !b.sets)) { ci++; cs[ci] = b.durationSec || 0; }
-          else { si++; rs[si] = b.sets || 1; }
+          if (b.type === 'cardio' || (b.durationSec && !b.sets)) { ci++; cardioConfirmed[ci] = true; cardioDeclaredSec[ci] = b.durationSec || null; }
+          else { si++; confirmedSets[si] = b.sets || 1; }
         });
-        return { reachedSets: rs, cardioActualSec: cs, reachedEnd: true };
+        return { confirmedSets, confirmedReps: {}, cardioConfirmed, cardioDeclaredSec };
       };
       await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 8, progress: fullProgress(wo._plan) });
       const t = window.fc2.lib.training;
@@ -623,26 +623,27 @@ async function main() {
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
     const r = await p.evaluate(async () => {
       const wo = await window.generateOfflineWorkout({});
-      // user reached every set (ran to the end) but only entered reps for the first
-      // exercise's first two sets; the rest stay null (never inferred).
-      const fullProgress = (plan) => {
-        const rs = {}, cs = {}; let si = -1, ci = -1;
+      // FC21-F03: the user EXPLICITLY confirmed every set and cardio bout, and declared reps
+      // only for the first exercise's first two sets; the rest stay null (never inferred).
+      const confirmProgress = (plan) => {
+        const confirmedSets = {}, cardioConfirmed = {}, cardioDeclaredSec = {}; let si = -1, ci = -1;
         (plan.blocks || []).forEach((b) => {
           if (b.phase === 'warmup' || b.phase === 'cooldown') return;
-          if (b.type === 'cardio' || (b.durationSec && !b.sets)) { ci++; cs[ci] = b.durationSec || 0; }
-          else { si++; rs[si] = b.sets || 1; }
+          if (b.type === 'cardio' || (b.durationSec && !b.sets)) { ci++; cardioConfirmed[ci] = true; cardioDeclaredSec[ci] = b.durationSec || null; }
+          else { si++; confirmedSets[si] = b.sets || 1; }
         });
-        return { reachedSets: rs, cardioActualSec: cs, reachedEnd: true };
+        return { confirmedSets, confirmedReps: { '0:1': 7, '0:2': 8 }, cardioConfirmed, cardioDeclaredSec };
       };
-      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 7, setLog: { '0:1': 7, '0:2': 8 }, progress: fullProgress(wo._plan) });
+      await window.recordExecutionForWorkout(wo, { resistance: 6, enjoyment: 7, progress: confirmProgress(wo._plan) });
       const t = window.fc2.lib.training;
       const execs = await t.execution.readExecutions(window.fc2.repo);
       const last = execs[execs.length - 1];
       const reps = (last.sets || []).map(s => s.actualReps);
-      return { entered: reps.filter(v => typeof v === 'number'), blanks: reps.filter(v => v === null).length, total: reps.length };
+      return { entered: reps.filter(v => typeof v === 'number'), blanks: reps.filter(v => v === null).length, total: reps.length, status: last.status };
     });
-    check('G4: entered per-set reps are recorded as actuals', r.entered.length === 2 && r.entered[0] === 7 && r.entered[1] === 8);
-    check('G4: un-entered sets stay null (never inferred from the timer)', r.blanks === r.total - 2);
+    check('G4/F03: declared per-set reps are recorded as actuals (only on confirmation)', r.entered.length === 2 && r.entered[0] === 7 && r.entered[1] === 8);
+    check('G4/F03: sets without a declared value stay null (never inferred)', r.blanks === r.total - 2);
+    check('F03: a fully-confirmed session is complete', r.status === 'complete');
     await ctx.close();
   }
 
@@ -831,28 +832,28 @@ async function main() {
         if (b.type === 'cardio' || (b.durationSec && !b.sets)) cardioPlanned = b.durationSec || 0;
         else strengthBlocks++;
       });
-      // Progress of someone who did the strength work but SKIPPED the cardio almost
-      // immediately (3s of a 300s+ bout) and still tapped through to the end.
-      const rs = {}; let si = -1;
+      // FC21-F03: the user confirmed the strength work but did NOT confirm the cardio bout —
+      // even though the player "reached the end" (the phone was left running). An unconfirmed
+      // bout records nothing and must mark the session incomplete.
+      const confirmedSets = {}; let si = -1;
       (wo._plan.blocks || []).forEach((b) => {
         if (b.phase === 'warmup' || b.phase === 'cooldown') return;
-        if (!(b.type === 'cardio' || (b.durationSec && !b.sets))) { si++; rs[si] = b.sets || 1; }
+        if (!(b.type === 'cardio' || (b.durationSec && !b.sets))) { si++; confirmedSets[si] = b.sets || 1; }
       });
-      const progress = { reachedSets: rs, cardioActualSec: { 0: 3 }, reachedEnd: true };
+      const progress = { confirmedSets, confirmedReps: {}, cardioConfirmed: {}, cardioDeclaredSec: {}, reachedEnd: true };
       await window.recordExecutionForWorkout(wo, { resistance: 5, enjoyment: 6, progress });
       const execs = t.execution.readExecutions(window.fc2.repo);
       const e = execs[execs.length - 1] || {};
-      const cardioBout = (e.cardio || [])[0] || null;
       return {
         cardioPlanned,
         status: e.status,
-        cardioActual: cardioBout ? cardioBout.activeDurationSec : null,
+        cardioBouts: (e.cardio || []).length,
         setsRecorded: (e.sets || []).length,
         strengthPlanned: strengthBlocks,
       };
     });
-    check('H04: a skipped cardio bout marks the session incomplete (not a false complete)', r.status === 'incomplete');
-    check('H04: cardio is recorded at ACTUAL seconds, never the planned duration', r.cardioActual === 3 && r.cardioPlanned > 3);
+    check('F03: an unconfirmed cardio bout marks the session incomplete (reaching the end is not enough)', r.status === 'incomplete');
+    check('F03: an unconfirmed cardio bout records NOTHING (no fabricated duration)', r.cardioBouts === 0);
     await ctx.close();
   }
 
@@ -879,8 +880,8 @@ async function main() {
       const wo = window.planToLegacyWorkout(plan);
       const plankInCardio = (wo.cardio || []).some(c => /plank|planc/i.test(c.name));
       const plankInMain = (wo.exercises || []).some(e => /plank|planc/i.test(e.name) && e.timedHold);
-      // record a fully-performed session
-      const progress = { reachedSets: { 0: 1 }, cardioActualSec: { 0: 300 }, reachedEnd: true };
+      // FC21-F03: a fully-CONFIRMED session (the plank hold is strength idx 0; the cardio is bout 0)
+      const progress = { confirmedSets: { 0: 1 }, confirmedReps: {}, cardioConfirmed: { 0: true }, cardioDeclaredSec: { 0: 300 } };
       let threw = false;
       try { await window.recordExecutionForWorkout(wo, { resistance: 5, enjoyment: 6, progress }); } catch (e) { threw = true; }
       const execs = t.execution.readExecutions(window.fc2.repo);
@@ -897,7 +898,7 @@ async function main() {
     });
     check('M04: an isometric hold is NOT presented as cardio', r.plankInCardio === false && r.plankInMain === true);
     check('M04: recording a hold never throws (no recordCardio on non-cardio)', r.threw === false);
-    check('M04: a hold is recorded as a strength set with null reps + its hold length', r.plankRecordedAsSet && r.plankRepsNull && r.plankHoldSec === 40 && r.plankAsCardio === false);
+    check('M04/F03: a hold is recorded as a strength set with null reps + NO fabricated duration', r.plankRecordedAsSet && r.plankRepsNull && r.plankHoldSec === null && r.plankAsCardio === false);
     await ctx.close();
   }
 
@@ -1079,7 +1080,8 @@ async function main() {
   //    derive ONLY from the structured execution, never from a tap; no fabricated duration
   //    or effort; and finalizing twice is idempotent. ──
   {
-    const mkProgress = `(plan) => { const rs={},cs={}; let si=-1,ci=-1; (plan.blocks||[]).forEach(b=>{ if(b.phase==='warmup'||b.phase==='cooldown')return; const t=window.fc2.lib.training.catalog.getExercise(b.exerciseId); const isC=t?t.movementType===window.fc2.lib.training.catalog.MovementType.CARDIO:(b.type==='cardio'); if(isC){ci++;cs[ci]=b.durationSec||0;}else{si++;rs[si]=b.sets||1;} }); return {reachedSets:rs,cardioActualSec:cs,reachedEnd:true}; }`;
+    // FC21-F03: a fully-CONFIRMED progress object (every strength set + cardio bout explicitly confirmed).
+    const mkProgress = `(plan) => { const confirmedSets={},cardioConfirmed={},cardioDeclaredSec={}; let si=-1,ci=-1; (plan.blocks||[]).forEach(b=>{ if(b.phase==='warmup'||b.phase==='cooldown')return; const t=window.fc2.lib.training.catalog.getExercise(b.exerciseId); const isC=t?t.movementType===window.fc2.lib.training.catalog.MovementType.CARDIO:(b.type==='cardio'); if(isC){ci++;cardioConfirmed[ci]=true;cardioDeclaredSec[ci]=b.durationSec||null;}else{si++;confirmedSets[si]=b.sets||1;} }); return {confirmedSets,confirmedReps:{},cardioConfirmed,cardioDeclaredSec}; }`;
 
     // A) fully-performed session → counts once; finalizing twice is idempotent.
     let ctx = await b.newContext();
@@ -1117,7 +1119,7 @@ async function main() {
       const full = eval(mkSrc);
       const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
       const wo = window.planToLegacyWorkout(out.plan);
-      const prog = full(wo._plan); Object.keys(prog.cardioActualSec).forEach(k => { prog.cardioActualSec[k] = 2; }); // barely started cardio
+      const prog = full(wo._plan); prog.cardioConfirmed = {}; prog.cardioDeclaredSec = {}; // cardio never confirmed (skipped)
       window.currentWorkout = wo; window.playerProgress = prog; window.playerSetLog = {};
       const r = await window.finalizeCurrentExecution('right', { resistance: 6, enjoyment: 7, durationMin: 20 });
       const rows = (window.sessions || []).filter(s => s.execId === 'exec_' + wo._plan.id);
@@ -1218,6 +1220,37 @@ async function main() {
     check('F02: a clean state passes the start gate', r.gateCleanOk === true);
     check('F02: switching today to a rest day fails the start gate (no stale start)', r.gateRestBlocked === true);
     check('F02: an unresolved confirmed restriction fails the start gate', r.gateRxBlocked === true);
+    await ctx.close();
+  }
+
+  // ── Scenario 31: FC21-F03 — untouched feedback sliders are recorded as null, never their
+  //    default midpoint; touching one records its value. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', totalSessions: 0 })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      const full = (plan) => { const confirmedSets={},cardioConfirmed={},cardioDeclaredSec={}; let si=-1,ci=-1; (plan.blocks||[]).forEach(b=>{ if(b.phase==='warmup'||b.phase==='cooldown')return; const ex=t.catalog.getExercise(b.exerciseId); const isC=ex?ex.movementType===t.catalog.MovementType.CARDIO:(b.type==='cardio'); if(isC){ci++;cardioConfirmed[ci]=true;cardioDeclaredSec[ci]=b.durationSec||null;}else{si++;confirmedSets[si]=b.sets||1;} }); return {confirmedSets,confirmedReps:{},cardioConfirmed,cardioDeclaredSec}; };
+      // (a) untouched sliders → null effort/enjoyment
+      window.currentWorkout = wo; window.playerProgress = full(wo._plan);
+      window._fbTouched = { resist:false, enjoy:false };
+      window.selectedFeedback = 'right';
+      const rs=document.getElementById('resist-slider'); if(rs) rs.value=5;
+      const es=document.getElementById('enjoy-slider'); if(es) es.value=5;
+      try { await window.finishFeedback(); } catch(e) { /* post-save UI nav may be noisy in headless */ }
+      const execsA = t.execution.readExecutions(window.fc2.repo).filter(e=>e.id==='exec_'+wo._plan.id);
+      const a = execsA[0]||{};
+      return { untouchedRpe: a.sessionRpe, untouchedEnjoy: a.enjoyment, status: a.status };
+    });
+    check('F03: untouched effort slider records null (not the midpoint 5)', r.untouchedRpe === null);
+    check('F03: untouched enjoyment slider records null (not the midpoint 5)', r.untouchedEnjoy === null);
+    check('F03: a fully-confirmed session via the feedback path is complete', r.status === 'complete');
     await ctx.close();
   }
 

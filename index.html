@@ -1641,7 +1641,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
       </div>
       <div class="fb-slider-sub">¿Qué tan difícil se sintió? (1 = muy fácil · 10 = al límite)</div>
       <input type="range" class="fb-slider" id="resist-slider" min="1" max="10" value="5"
-        oninput="document.getElementById('resist-val').textContent=this.value; updateSliderColors()">
+        oninput="_fbTouched.resist=true; document.getElementById('resist-val').textContent=this.value; updateSliderColors()">
       <div class="fb-slider-hints"><span>Muy fácil</span><span>Al límite</span></div>
     </div>
     <div class="fb-slider-block">
@@ -1651,7 +1651,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
       </div>
       <div class="fb-slider-sub">¿Qué tan disfrutable fue? (1 = no me gustó · 10 = me encantó)</div>
       <input type="range" class="fb-slider" id="enjoy-slider" min="1" max="10" value="5"
-        oninput="document.getElementById('enjoy-val').textContent=this.value; updateSliderColors()">
+        oninput="_fbTouched.enjoy=true; document.getElementById('enjoy-val').textContent=this.value; updateSliderColors()">
       <div class="fb-slider-hints"><span>No me gustó</span><span>Me encantó</span></div>
     </div>
   </div>
@@ -3899,10 +3899,15 @@ async function recordExecutionForWorkout(wo, meta){
     // B04: stable, resume-safe execution id per plan instance → saveExecution overwrites
     // idempotently instead of fabricating a second record if the session is finalized twice.
     if(plan.id) exec.id='exec_'+plan.id;
-    var setLog=(meta&&meta.setLog)||playerSetLog||{};
-    var prog=(meta&&meta.progress)||playerProgress||null;
-    // FC21-H04: record ONLY what the user actually reached/performed. Without player
-    // progress we cannot attest to anything, so we never claim a set/cardio was done.
+    var prog=(meta&&meta.progress)||playerProgress||{};
+    // FC21-F03: defensive — a progress object missing the confirmation maps attests to
+    // NOTHING (every block reads as unconfirmed). We never throw and never guess.
+    var confirmedSets=prog.confirmedSets||{};
+    var confirmedReps=prog.confirmedReps||{};
+    var cardioConfirmed=prog.cardioConfirmed||{};
+    var cardioDeclaredSec=prog.cardioDeclaredSec||{};
+    // FC21-H04: record ONLY what the user explicitly confirmed performing. Without that
+    // confirmation we never claim a set/cardio was done.
     var strengthIdx=-1;   // tracks reps-work blocks in order → matches the player's exIdx
     var cardioIdx=-1;     // tracks cardio blocks in order → matches the player's cardio steps
     var allWorkDone=true; // flips false if any planned work block was not fully performed
@@ -3910,31 +3915,33 @@ async function recordExecutionForWorkout(wo, meta){
       if(b.phase==='warmup' || b.phase==='cooldown') return;   // record working volume only
       if(_blockIsCardio(b)){
         cardioIdx++;
-        // Actual seconds the user spent — NEVER the planned duration. Unknown stays null.
-        var actualSec = (prog && prog.cardioActualSec && prog.cardioActualSec[cardioIdx]!=null) ? prog.cardioActualSec[cardioIdx] : null;
-        var planned = b.durationSec||0;
-        // "Performed" = reached and spent at least ~60% of the planned bout. A skipped or
-        // barely-started bout is recorded with its real (small) time and marks the session
-        // incomplete — it is never silently counted as a finished cardio block.
-        if(actualSec==null || (planned>0 && actualSec < planned*0.6)) allWorkDone=false;
-        if(actualSec!=null && actualSec>0){
-          t.execution.recordCardio(exec, { exerciseId:b.exerciseId, instanceId:b.instanceId||null, activeDurationSec:actualSec });
+        // FC21-F03: a cardio bout is PERFORMED only if the user explicitly confirmed it.
+        // The timer running out or being skipped never confirms. There is NO 60% / elapsed
+        // heuristic. A confirmed bout records its declared/measured duration, which may be
+        // null (done, duration unknown) — never the planned duration.
+        var confirmed = !!cardioConfirmed[cardioIdx];
+        if(!confirmed){ allWorkDone=false; }   // unconfirmed cardio → session incomplete, nothing recorded
+        else {
+          var declaredSec = (cardioDeclaredSec[cardioIdx]!=null) ? cardioDeclaredSec[cardioIdx] : null;
+          t.execution.recordCardio(exec, { exerciseId:b.exerciseId, instanceId:b.instanceId||null, activeDurationSec:declaredSec });
         }
       } else {
-        // FC21-M04: an isometric/timed HOLD is a single strength event (duration, no reps),
-        // not cardio. We record it via recordSet with elapsedSec and NEVER via recordCardio.
+        // FC21-M04/F03: an isometric/timed HOLD is a single strength event (duration, no
+        // reps), recorded via recordSet, never recordCardio. A set/hold is PERFORMED only if
+        // the user explicitly confirmed it. Unconfirmed sets are never recorded and mark the
+        // session incomplete. We never fabricate a hold duration — elapsedSec stays null.
         strengthIdx++;
         var timedHold = _blockIsTimedHold(b);
         var sets = timedHold ? 1 : (b.sets||1);
-        var reached = prog ? (prog.reachedSets[strengthIdx]||0) : 0;   // highest set # the player showed
+        var confirmedUpTo = confirmedSets[strengthIdx]||0;   // highest confirmed set #
         for(var s=0;s<sets;s++){
-          if((s+1) > reached){ allWorkDone=false; continue; }   // set never reached → not performed, not recorded
-          var logged=setLog[strengthIdx+':'+(s+1)];
+          if((s+1) > confirmedUpTo){ allWorkDone=false; continue; }   // set not confirmed → not performed, not recorded
+          var logged = confirmedReps[strengthIdx+':'+(s+1)];
           t.execution.recordSet(exec, {
             exerciseId:b.exerciseId, instanceId:b.instanceId||null, setIndex:s,
             plannedReps: timedHold ? null : (typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||null),
-            actualReps:(typeof logged==='number')?logged:null,   // user-entered; null = not measured
-            elapsedSec: timedHold ? (b.durationSec||null) : null, // informational hold length (not performance)
+            actualReps:(typeof logged==='number')?logged:null,   // user-declared at confirm; null = not measured
+            elapsedSec: null,                                    // never a fabricated hold duration
             observedLoad:null,
           });
         }
@@ -3942,10 +3949,11 @@ async function recordExecutionForWorkout(wo, meta){
     });
     exec.sessionRpe = (meta&&typeof meta.resistance==='number')?meta.resistance:null;
     exec.enjoyment  = (meta&&typeof meta.enjoyment==='number')?meta.enjoyment:null;
-    // Honest status: 'complete' ONLY if the session ran to its end AND every planned work
-    // block was genuinely performed. Anything else is 'incomplete' (never a false complete).
-    var reachedEnd = prog ? !!prog.reachedEnd : false;
-    var status = (reachedEnd && allWorkDone) ? 'complete' : 'incomplete';
+    // FC21-F03: 'complete' ONLY if there was at least one required work/cardio block AND
+    // every one of them was explicitly confirmed. Reaching the end of the player, or the
+    // feedback screen, is NOT sufficient. Anything else is 'incomplete' (never false-complete).
+    var requiredCount = (strengthIdx+1) + (cardioIdx+1);   // work blocks + cardio bouts seen
+    var status = (requiredCount>0 && allWorkDone) ? 'complete' : 'incomplete';
     t.execution.finalize(exec, status);
     await t.execution.saveExecution(fc2.repo, exec);
     return status;   // B04: callers gate counters/streaks on the honest status
@@ -4568,7 +4576,42 @@ var playerSetLog = {};   // "exIdx:setNum" -> actual reps entered (optional; nul
 //  - reachedEnd = the session ran through its last step (vs aborted). Even so, the status
 //    is 'complete' only if every planned work block was genuinely performed.
 var playerProgress = null;
-function _resetPlayerProgress(){ playerProgress = { reachedSets:{}, cardioActualSec:{}, _cardioSeen:-1, reachedEnd:false }; }
+// FC21-F03: a block/set counts as PERFORMED only on EXPLICIT user confirmation. The timer
+// running out, the step being shown, skipping, or reaching the feedback screen NEVER confirm
+// anything. We keep reached/elapsed purely as informational UI state, separate from the
+// confirmed* maps that drive recording and the honest completion status.
+function _resetPlayerProgress(){ playerProgress = {
+  reachedSets:{}, cardioActualSec:{}, _cardioSeen:-1, reachedEnd:false,   // informational only
+  confirmedSets:{},       // exIdx -> highest set number the user explicitly confirmed as done
+  confirmedReps:{},       // "exIdx:setNum" -> reps declared at confirmation (null = not declared)
+  cardioConfirmed:{},     // cardioIdx -> true only when the user explicitly confirmed the bout
+  cardioDeclaredSec:{},   // cardioIdx -> seconds declared/measured (null = done, duration unknown)
+}; }
+// Mark the CURRENT player step as actually performed, capturing any declared value. This is
+// the ONLY way a set/bout becomes "confirmed"; it is wired to an explicit user tap.
+function _confirmCurrentStep(){
+  var step = playerSteps[playerIdx]; if(!step || !playerProgress) return false;
+  if(step.type==='reps' || (step.type==='timed' && step.phase==='main')){
+    var c = playerProgress.confirmedSets[step.exIdx]||0;
+    if((step.setNum||1) > c) playerProgress.confirmedSets[step.exIdx] = (step.setNum||1);
+    if(step.type==='reps'){
+      var inp=document.getElementById('reps-done-input');
+      var v=inp?parseInt(inp.value,10):NaN;
+      playerProgress.confirmedReps[step.exIdx+':'+step.setNum] = (Number.isFinite(v)&&v>=0&&v<=99)?v:null;
+    }
+    return true;
+  }
+  if(step.type==='timed' && step.phase==='cardio' && step._cardioIdx!=null){
+    playerProgress.cardioConfirmed[step._cardioIdx] = true;
+    // Duration recorded only if actually measured by the app clock this bout; else unknown.
+    var meas=(typeof playerElapsed==='number'&&playerElapsed>0)?playerElapsed:null;
+    playerProgress.cardioDeclaredSec[step._cardioIdx] = meas;
+    return true;
+  }
+  return false;
+}
+// Explicit "Hecho" action: confirm the current step, then advance.
+function confirmCurrentStep(){ _confirmCurrentStep(); nextStep(); }
 function startPlayer(wo){
   playerSteps = buildPlayerSteps(wo);
   playerIdx = -1; // Start at -1 so countdown leads into step 0
@@ -4999,9 +5042,13 @@ function endWorkout(){
   document.getElementById('fb-kcal').textContent = kcal;
   document.getElementById('fb-sub').textContent = (currentWorkout&&currentWorkout.coachNote) || '¡Excelente trabajo! Cada sesión te acerca a tu meta.';
 
+  _fbTouched = { resist:false, enjoy:false };   // FC21-F03: a fresh screen starts untouched
   showScreen('feedback');
 }
 
+// FC21-F03: track whether the user actually moved each slider. Default-position sliders
+// are NOT evidence — an untouched slider is recorded as null, never as its midpoint (5).
+var _fbTouched = { resist:false, enjoy:false };
 var selectedFeedback = null;
 function selectFeedback(f){
   selectedFeedback = f;
@@ -5026,14 +5073,16 @@ function updateSliderColors(){
 function finishFeedback(){
   if(!selectedFeedback) return;
   var elapsed = parseInt(document.getElementById('fb-time').textContent);
-  var resistance = parseInt(document.getElementById('resist-slider').value);
-  var enjoyment  = parseInt(document.getElementById('enjoy-slider').value);
+  // FC21-F03: only pass a rating the user actually set; an untouched slider stays null.
+  var resistance = _fbTouched.resist ? parseInt(document.getElementById('resist-slider').value) : NaN;
+  var enjoyment  = _fbTouched.enjoy  ? parseInt(document.getElementById('enjoy-slider').value)  : NaN;
   var fb = selectedFeedback;
   // B04: the normal end-of-session path delegates to the single truthful finalize. The
   // user's own effort/enjoyment ratings and the REAL elapsed time are passed through; the
   // structured execution (not the fact that the feedback screen was reached) decides whether
-  // this counts as a completed session and advances the streak.
-  finalizeCurrentExecution(fb, {
+  // this counts as a completed session and advances the streak. Returns the promise so
+  // callers (and tests) can await the finalize.
+  return finalizeCurrentExecution(fb, {
     resistance: Number.isFinite(resistance) ? resistance : undefined,
     enjoyment:  Number.isFinite(enjoyment)  ? enjoyment  : undefined,
     durationMin: Number.isFinite(elapsed) ? elapsed : undefined,
@@ -7182,6 +7231,11 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
       </button>
     </div>
     <div class="ctrl-sec-row">
+      <!-- FC21-F03: the ONLY action that marks a set/bout as actually performed. Skipping or
+           letting the timer run never confirms anything. -->
+      <button class="ctrl-sec-btn" onclick="confirmCurrentStep()" style="color:var(--green);font-weight:700" aria-label="Confirmar serie hecha">
+        <span class="icon">✓</span> Hecho
+      </button>
       <button class="ctrl-sec-btn" onclick="repeatSet()">
         <span class="icon"></span> Repetir serie
       </button>
@@ -7192,7 +7246,7 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
         <span class="icon">+30s</span>
       </button>
       <button class="ctrl-sec-btn" onclick="confirmCompleteWorkout()" style="color:var(--green)">
-        <span class="icon"></span> Completar
+        <span class="icon"></span> Finalizar
       </button>
     </div>
   </div>
