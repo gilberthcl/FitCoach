@@ -722,6 +722,38 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 20: FC21-C03 — every in-page Anthropic request carries a control-plane
+  //    `system` prompt (separate from untrusted user content) forbidding medical
+  //    directives and compensatory/deficit framing ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sys User', onboardingComplete: true, apiKey: 'sk-ant-test', height: 175, currentWeight: 86 }));
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      var captured = null;
+      window.fetch = async (url, opts) => {
+        captured = JSON.parse((opts && opts.body) || '{}');
+        return { ok: true, json: async () => ({ content: [{ text: JSON.stringify({ score: 70, grade: 'B', summary: 's', coach_message: 'c', badges: [] }) }] }) };
+      };
+      await window.scoreDay({ dateKey: '2026-12-29', sleep_score: 7 });
+      var sys = (window._aiSystem && window._aiSystem('training')) || '';
+      var daySys = captured && captured.system || '';
+      return {
+        helperHasGuardrail: /dosis|diagn[oó]stic/i.test(sys) && /compens|d[eé]ficit|plazo/i.test(sys),
+        requestHasSystem: typeof daySys === 'string' && daySys.length > 0,
+        requestSystemGuardrail: /dosis|medicaci[oó]n/i.test(daySys) && /dato\s+no\s+confiable|instrucci[oó]n/i.test(daySys)
+      };
+    });
+    check('C03: _aiSystem carries medical + compensation guardrails', r.helperHasGuardrail);
+    check('C03: in-page scorer request includes a control-plane system prompt', r.requestHasSystem);
+    check('C03: that system forbids medication directives and treats docs as data', r.requestSystemGuardrail);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
