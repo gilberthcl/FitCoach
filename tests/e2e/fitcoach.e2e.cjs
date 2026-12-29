@@ -376,9 +376,12 @@ async function main() {
   // ── Scenario 11: training prefs UI — mode + personal-use content override (2.1) ──
   {
     const ctx = await b.newContext();
-    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
-      name: 'Pat Lee', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 30
-    })));
+    await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;   // this scenario exercises the dev-only unreviewed library (FC21-H01)
+      localStorage.setItem('fc_profile', JSON.stringify({
+        name: 'Pat Lee', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 30
+      }));
+    });
     const p = await ctx.newPage();
     await p.goto(base, { waitUntil: 'load' });
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
@@ -435,9 +438,12 @@ async function main() {
   // ── Scenario 13: equipment manager → inventory → planner eligibility loop (2.1) ──
   {
     const ctx = await b.newContext();
-    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
-      name: 'Gil T', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 40
-    })));
+    await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;   // dev-only unreviewed library (FC21-H01)
+      localStorage.setItem('fc_profile', JSON.stringify({
+        name: 'Gil T', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 40
+      }));
+    });
     const p = await ctx.newPage();
     await p.goto(base, { waitUntil: 'load' });
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
@@ -469,9 +475,12 @@ async function main() {
   // ── Scenario 14: Biblioteca reflects real content status + equipment eligibility (§13) ──
   {
     const ctx = await b.newContext();
-    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({
-      name: 'Lib User', onboardingComplete: true, level: 'beginner', apiKey: ''
-    })));
+    await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;   // dev-only unreviewed library (FC21-H01)
+      localStorage.setItem('fc_profile', JSON.stringify({
+        name: 'Lib User', onboardingComplete: true, level: 'beginner', apiKey: ''
+      }));
+    });
     const p = await ctx.newPage();
     await p.goto(base, { waitUntil: 'load' });
     await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
@@ -502,6 +511,7 @@ async function main() {
   {
     const ctx = await b.newContext();
     await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;   // dev-only unreviewed library (FC21-H01)
       localStorage.setItem('fc_profile', JSON.stringify({ name: 'Exec User', onboardingComplete: true, level: 'beginner', apiKey: '', minutesPerSession: 40 }));
       localStorage.setItem('fc_train_allow_unreviewed', 'true');
       localStorage.setItem('fc_train_mode', 'calisthenics');
@@ -537,6 +547,7 @@ async function main() {
   {
     const ctx = await b.newContext();
     await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;   // dev-only unreviewed library (FC21-H01)
       localStorage.setItem('fc_profile', JSON.stringify({ name: 'AI User', onboardingComplete: true, level: 'beginner', apiKey: 'sk-ant-test', minutesPerSession: 40 }));
       localStorage.setItem('fc_train_allow_unreviewed', 'true');
       localStorage.setItem('fc_train_mode', 'calisthenics');
@@ -584,6 +595,7 @@ async function main() {
   {
     const ctx = await b.newContext();
     await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;   // dev-only unreviewed library (FC21-H01)
       localStorage.setItem('fc_profile', JSON.stringify({ name: 'Rep User', onboardingComplete: true, level: 'beginner', apiKey: '' }));
       localStorage.setItem('fc_train_allow_unreviewed', 'true');
       localStorage.setItem('fc_train_mode', 'calisthenics');
@@ -603,6 +615,55 @@ async function main() {
     });
     check('G4: entered per-set reps are recorded as actuals', r.entered.length === 2 && r.entered[0] === 7 && r.entered[1] === 8);
     check('G4: un-entered sets stay null (never inferred from the timer)', r.blanks === r.total - 2);
+    await ctx.close();
+  }
+
+  // ── Scenario 18: FC21-C01 — check-in generation routes through the engine; the
+  //    player start-gate rejects any plan not revalidated against current state ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      window.__FC_DEV_TOOLS__ = true;
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'CheckIn User', onboardingComplete: true, level: 'beginner', apiKey: 'sk-ant-test', minutesPerSession: 40 }));
+      localStorage.setItem('fc_train_allow_unreviewed', 'true');
+      localStorage.setItem('fc_train_mode', 'calisthenics');
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // the day-review call returns a score; the workout call returns an adversarial
+      // variant with a fake id — which must NOT survive because scoreAndGenerate now
+      // delegates workouts to the validated engine, not its own parsed.workouts.
+      window.fetch = async (url, opts) => {
+        const body = (opts && opts.body) || '';
+        if (body.indexOf('SCORING METHODOLOGY') >= 0) {
+          return { ok: true, json: async () => ({ content: [{ text: JSON.stringify({ dayScore: { score: 80, grade: 'B', summary: 'ok', coach_message: 'bien', badges: [] } }) }] }) };
+        }
+        return { ok: true, json: async () => ({ content: [{ text: JSON.stringify({ variants: [
+          { type: 'training', note: 'x', blocks: [
+            { phase: 'warmup', exerciseId: 'march_in_place', durationSec: 120 },
+            { phase: 'work', exerciseId: 'FAKE_INJECTED_ID', sets: 3, reps: 10, restSec: 60 },
+            { phase: 'work', exerciseId: 'walk_easy', durationSec: 600 },
+            { phase: 'cooldown', exerciseId: 'walk_easy', durationSec: 120 } ] } ] }) }] }) };
+      };
+      await window.scoreAndGenerate({ dateKey: '2026-12-29', feeling: 'ok' });
+      const bundle = window.load('today_workouts', null);
+      const wos = (bundle && bundle.workouts) || [];
+      const t = window.fc2.lib.training;
+      const allPlan = wos.length > 0 && wos.every(w => !!w._plan);
+      const noFake = wos.every(w => (w._plan.blocks || []).every(b => !!t.catalog.getExercise(b.exerciseId)));
+
+      // start-gate: a legacy workout with no canonical plan must be rejected
+      const legacy = window._revalidateWorkoutPlan({ title: 'legacy', exercises: [{ name: 'x', sets: 3, reps: 10 }] });
+      // a freshly engine-generated plan must pass
+      const good = window._revalidateWorkoutPlan(wos[0]);
+      return { allPlan, noFake, legacyOk: legacy.ok, goodOk: good.ok };
+    });
+    check('C01: check-in (scoreAndGenerate) produces only engine-validated plans', r.allPlan);
+    check('C01: an injected fake exerciseId never survives the check-in path', r.noFake);
+    check('C01: start-gate rejects a legacy workout with no canonical plan', r.legacyOk === false);
+    check('C01: start-gate admits a freshly engine-validated plan', r.goodOk === true);
     await ctx.close();
   }
 

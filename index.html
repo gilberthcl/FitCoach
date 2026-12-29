@@ -2189,6 +2189,12 @@ function sndNewEx(){ beep(440,.08,.22,'sine',0);beep(550,.18,.26,'sine',.1); }
 // canonical store and the plaintext localStorage copy is removed.
 // ═══════════════════════════════════════════════════════════════
 var APP_KV_KIND = 'app_kv';
+// FC21-H01: the not-yet-reviewed exercise library is NEVER programmable in the shipped
+// app. The content gate is strict in every operative build; the only way to exercise
+// the pending library is a developer build that sets window.__FC_DEV_TOOLS__ = true
+// BEFORE the app script runs (test harness / devtools). No config key, cache value,
+// AI response or imported backup can turn it on — strictly isolated from the APK.
+var FC_DEV_TOOLS = (typeof window !== 'undefined' && window.__FC_DEV_TOOLS__ === true);
 var TRANSIENT_KEYS = { 'today_workout':1, 'today_workouts':1 };   // ephemeral; regenerated; stay in localStorage
 var _secureCache = null;      // key -> value; authoritative once hydrated from the encrypted store
 var _secureReady = false;     // true once hydration decided (either secure-backed or legacy-fallback)
@@ -3194,13 +3200,12 @@ function showTodayCompleted(){
   if(btn){
     btn.innerHTML = 'Otra sesión hoy '+HERO_ARROW;
     btn.onclick = function(){
-      // Skip wizard (already done today), regenerate with existing data
+      // Regenerate training only (the day was already reviewed). Goes through the
+      // SAME validated engine orchestrator; no API-key dead-end (F5) — generateWorkouts
+      // falls back to a local validated plan when there is no key or no network.
       var todayKey = todayDateKey();
-      var dayData = load('daylog_'+todayKey, null);
-      if(!dayData){ showToast('No hay datos de hoy'); return; }
-      if(!profile.apiKey){ showApiKeyModal(); return; }
-      showGenOverlay('Generando nuevo workout...', 'Claude está diseñando una nueva rutina para ti.');
-      scoreAndGenerate(dayData).catch(function(e){
+      var dayData = load('daylog_'+todayKey, { dateKey: todayKey });
+      generateWorkouts(dayData).catch(function(e){
         hideGenOverlay();
         showToast('Error: '+e.message);
       });
@@ -3548,6 +3553,7 @@ function setTrainMode(m){
   showToast('Modo de entrenamiento: '+({calisthenics:'En casa',gym:'Gimnasio',mixed:'Mixto'}[m]));
 }
 function toggleUnreviewedLib(){
+  if(!FC_DEV_TOOLS){ showToast('No disponible en esta versión.'); return; }  // FC21-H01: dev builds only
   var cur = !!load('train_allow_unreviewed', false);
   store('train_allow_unreviewed', !cur);
   renderTrainingSettings();
@@ -3558,9 +3564,14 @@ function renderTrainingSettings(){
   ['calisthenics','gym','mixed'].forEach(function(m){
     var el=document.getElementById('trmode-'+m); if(el) el.classList.toggle('selected', m===mode);
   });
-  var on = !!load('train_allow_unreviewed', false);
-  var btn=document.getElementById('trunrev-btn');
-  if(btn){ btn.textContent = on ? 'Activado' : 'Desactivado'; btn.classList.toggle('btn-primary', on); btn.classList.toggle('btn-secondary', !on); }
+  // FC21-H01: the override panel exists only in developer builds; hidden and inert otherwise.
+  var panel=document.getElementById('trunrev-panel');
+  if(panel) panel.style.display = FC_DEV_TOOLS ? 'block' : 'none';
+  if(FC_DEV_TOOLS){
+    var on = !!load('train_allow_unreviewed', false);
+    var btn=document.getElementById('trunrev-btn');
+    if(btn){ btn.textContent = on ? 'Activado' : 'Desactivado'; btn.classList.toggle('btn-primary', on); btn.classList.toggle('btn-secondary', !on); }
+  }
   _renderEquipCount();
 }
 
@@ -3647,7 +3658,7 @@ function renderLibraryList(){
   var exercises = t.catalog.EXERCISES || [];
   var instances = [];
   try { instances = t.inventory.readInstances(fc2.repo, {locationId:EQUIP_LOC})||[]; } catch(e){}
-  var allowUnreviewed = !!load('train_allow_unreviewed', false);
+  var allowUnreviewed = FC_DEV_TOOLS && !!load('train_allow_unreviewed', false);
   var byMod = {};
   exercises.forEach(function(ex){ (byMod[ex.modality]=byMod[ex.modality]||[]).push(ex); });
   var html='';
@@ -3686,11 +3697,11 @@ function buildSessionRequestFromProfile(opts){
   // offline engine accepts solely STRUCTURED excludes — we never auto-translate free
   // text into exercise bans, so none are passed here; the offline pool is low-impact.
   //
-  // Content gate: by default only reviewed ("active") content is programmable, so with
-  // no reviewed media the offline session is mobility + cardio only. A personal-use
-  // opt-in (Ajustes) lets the owner program the not-yet-reviewed bodyweight/equipment
-  // library at their own responsibility; it never relaxes supervision/experience gates.
-  var allowUnreviewed = !!load('train_allow_unreviewed', false);
+  // Content gate: ONLY reviewed ("active") content is programmable. With no reviewed
+  // media the session is mobility + cardio (floor exception) only. The pending library
+  // can be enabled solely in a developer build (FC_DEV_TOOLS); the stored preference is
+  // ignored in the shipped app (FC21-H01) so config/cache/AI/import cannot open it.
+  var allowUnreviewed = FC_DEV_TOOLS && !!load('train_allow_unreviewed', false);
   return t.session.makeRequest({
     mode: mode, locationId: locationId, instances: instances,
     timeBudgetMin: timeBudget, readiness: opts.readiness || null,
@@ -3857,7 +3868,10 @@ async function generateWorkouts(dayData){
 
   // Engine request + the eligible exercise menu the AI must choose from (F1: the AI
   // is bound to the same catalog + equipment + content gate as the offline path).
-  var aiReq = buildSessionRequestFromProfile({});
+  var aiReq = buildSessionRequestFromProfile({
+    restDay: !!(dayData && dayData.restDay),
+    readiness: (dayData && dayData.feeling === 'low') ? 'low' : (dayData && dayData.feeling === 'great' ? 'high' : null),
+  });
   var menu = aiReq ? _eligibleMenuForPrompt(aiReq) : { strength:[], cardio:[] };
   var menuText = 'STRENGTH / CALISTHENICS (use the exerciseId exactly as written):\n'
     + (menu.strength.length ? menu.strength.map(function(m){return '- '+m.id+'  ('+m.label+', '+m.pattern+')';}).join('\n')
@@ -4126,11 +4140,40 @@ function selectWorkout(idx){
 function startSelectedWorkout(){
   if(selectedPickerIdx < 0){ showToast('Selecciona una opción primero'); return; }
   var wo = pickerWorkouts[selectedPickerIdx];
+  // C01/M01: this is the SINGLE place a workout enters the player. Nothing starts
+  // without passing final engine validation against the CURRENT state (equipment,
+  // mode, content policy, restrictions, bounds, mandatory cardio). This catches stale
+  // day-caches, legacy bundles with no canonical plan, and any plan that reached the
+  // picker from a non-engine path. Fail-closed: regenerate instead of running junk.
+  var chk = _revalidateWorkoutPlan(wo);
+  if(!chk.ok){
+    showToast(chk.message || 'Esta rutina ya no es válida; genero una nueva.');
+    if(chk.rest) return;   // a rest day is a valid outcome, not something to "start"
+    var dd = load('daylog_'+todayDateKey(), { dateKey: todayDateKey() });
+    generateWorkouts(dd).catch(function(e){ hideGenOverlay(); showToast('Error: '+e.message); });
+    return;
+  }
   wo.generatedAt = new Date().toISOString();
   store('today_workout', wo);
   currentWorkout = wo;
   showTodayReady();
   startPlayer(wo);
+}
+
+// Final fail-closed guard before the player. Returns {ok, message?, rest?}.
+function _revalidateWorkoutPlan(wo){
+  var t=_trainingLib();
+  if(!t || !t.planner) return { ok:true };  // engine absent (degraded legacy build): don't hard-block
+  if(!wo || !wo._plan) return { ok:false, message:'Esta rutina es de una versión anterior; genero una nueva validada.' };
+  if(wo._plan.type==='rest' || wo.isRest) return { ok:false, rest:true, message:'Hoy toca descanso; no hay sesión que iniciar.' };
+  var req=buildSessionRequestFromProfile({});
+  if(!req) return { ok:true };
+  try{
+    var r=t.planner.validatePlan(wo._plan, req);
+    if(r.valid) return { ok:true };
+    console.warn('plan revalidation failed:', r.errors);
+    return { ok:false, message:'Tu equipo o ajustes cambiaron; regenero una rutina compatible.' };
+  }catch(e){ console.warn('plan revalidation error', e); return { ok:false, message:'No se pudo validar la rutina; genero una nueva.' }; }
 }
 
 function showGenOverlay(title, sub){
@@ -5636,7 +5679,7 @@ async function scoreAndGenerate(dayData){
     : 'IMC desconocido. Prioriza técnica, bajo impacto y progresión por tolerancia y recuperación.';
 
   var prompt = [
-    'You are a supportive trainer and nutrition reviewer. Review yesterday supportively AND generate 3 workout options. Prioritize technique, tolerance and recovery; never prescribe exercise to compensate for food. Respond ONLY with valid JSON.',
+    'You are a supportive wellbeing reviewer. Review yesterday supportively. Do NOT design workouts here — training is generated separately by a validated engine. Prioritize hydration, movement and rest; never frame food as something to earn or burn off. Respond ONLY with valid JSON.',
     '',
     '## ATHLETE: '+(profile.name||'the user').toUpperCase(),
     'Height: '+_pv(hv,'cm')+' | Weight: '+_pv(cwv,'kg')+' | Goal: '+_pv(gwv,'kg')+' | BMI: '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
@@ -5674,35 +5717,14 @@ async function scoreAndGenerate(dayData){
     '## WEEKLY HABIT CONTEXT (last 7 days)',
     weekContext||'No previous logs.',
     '',
-    '## WORKOUT PARAMETERS',
-    'Last session feedback: '+lastFeedback+' | Difficulty felt: '+lastResist+'/10 | Enjoyment: '+lastEnjoy+'/10',
-    'REQUIRED ADAPTATION: '+adaptRule,
-    (feelingAdj?'TODAY ADJUSTMENT: '+feelingAdj:''),
-    'MUSCLE GROUP REQUIRED TODAY: '+suggestedFocus+' (last session was '+lastFocus+')',
-    'Recent sessions: '+( recentSummary||'None yet'),
-    '',
-    '## TRAINING PRINCIPLES',
-    '1. Prioritize good technique and controlled, joint-friendly movements.',
-    '2. If sleep was short or energy is low: reduce intensity, shorten the session, favor mobility or rest.',
-    '3. Choose rep ranges and rest that suit the person and support recovery.',
-    '4. Rest and lighter days are valid outcomes, not failures.',
-    '5. Never prescribe exercise to compensate for food, and never promise a calorie burn.',
-    '',
-    '## AVAILABLE EXERCISES',
-    exList,
-    '',
     '## SCORING METHODOLOGY',
     'Review YESTERDAY supportively on a 0-100 scale as overall adequacy of hydration, movement and rest.',
     'Do NOT reward skipping meals or eating less; do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
     'Grade: 90-100=A, 75-89=B, 60-74=C, 45-59=D, <45=F.',
     '',
-    '## FOR AI-CALCULATED CALORIES (use standard nutritional values)',
-    'Calculate calories for: breakfast food described, dinner food described, eating out food described.',
-    'Use realistic portions. If volume="large" add 40%. Be specific with your estimates.',
-    '',
-    '## REQUIRED JSON OUTPUT (no markdown, only JSON)',
-    '{"dayScore":{"score":82,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":450,"kcal_in_total":730,"kcal_out_exercise":220,"kcal_out_walk":190,"kcal_out_total":410,"kcal_net":-320,"deficit":false,"summary":"Buen día en general: buena hidratación y una caminata; el jugo azucarado estuvo algo alto.","coach_message":"Un día sólido. Mantén la hidratación y escucha a tu cuerpo hoy.","badges":[{"text":"Hidratacion 2.4L","type":"green"},{"text":"Caminata 45min","type":"green"},{"text":"Buen descanso","type":"green"},{"text":"OJ x2","type":"amber"}],"ai_kcal_breakdown":{"breakfast_desc":"2 huevos + pan","breakfast_kcal":350,"dinner_desc":"arroz con pollo","dinner_kcal":550,"ate_out_desc":"","ate_out_kcal":0}},"workouts":[{"title":"string","description":"string","focusArea":"string","estimatedKcal":220,"warmup":[{"name":"string","duration":60,"description":"string"}],"exercises":[{"name":"string","sets":3,"reps":12,"restSeconds":45,"tip":"string","modification":"string"}],"cooldown":[{"name":"string","duration":45,"description":"string"}],"coachNote":"string"},{"title":"string","description":"string","focusArea":"string","estimatedKcal":250,"warmup":[],"exercises":[],"cooldown":[],"coachNote":"string"},{"title":"string","description":"string","focusArea":"string","estimatedKcal":230,"warmup":[],"exercises":[],"cooldown":[],"coachNote":"string"}]}',
-    'IMPORTANT: Fill all 3 workouts completely. Use EXACTLY the exercise names from AVAILABLE EXERCISES. All text in Spanish.',
+    '## REQUIRED JSON OUTPUT (no markdown, only JSON) — day review ONLY, no workouts',
+    '{"dayScore":{"score":82,"grade":"B","summary":"Una oración neutral en español sobre hidratación, movimiento y descanso.","coach_message":"Mensaje breve, de apoyo, sin moralizar la comida.","badges":[{"text":"Hidratacion 2.4L","type":"green"},{"text":"Caminata 45min","type":"green"},{"text":"Buen descanso","type":"green"}]}}',
+    'Badges describe hydration, movement, sleep and consistency only. Do NOT reward skipping meals, eating less, or a calorie deficit, and do NOT penalize flexible meals, eating out, rest or missing data. No kcal totals, no deficit, no "burned" figures. All text in Spanish.',
   ].join('\n');
 
   var res = await fetch('https://api.anthropic.com/v1/messages',{
@@ -5744,14 +5766,14 @@ async function scoreAndGenerate(dayData){
   todayLog.wizardComplete = true;
   store('daylog_'+dKey, todayLog);
 
-  // Cache workouts
-  var bundle = {workouts:parsed.workouts, generatedAt:new Date().toISOString()};
-  store('today_workouts', bundle);
-
-  hideGenOverlay();
   renderDayScore(finalScore);
   initHome();
-  showPicker(parsed.workouts);
+
+  // C01: workouts are NEVER generated here. Day review and training are separate
+  // concerns; training goes exclusively through the validated engine orchestrator,
+  // which builds the same gated request, routes any AI proposal through planSession,
+  // and falls back to a local validated plan with no dead-end. No legacy parsed.workouts.
+  await generateWorkouts(dayData);
 }
 
 // ─── DAY SCORE CARD ON HOME ───
@@ -6621,16 +6643,16 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
       </div>
       <button class="btn btn-secondary btn-block" style="margin-top:12px" onclick="openEquipModal()">Mi equipamiento <span id="equip-count" class="tag neutral" style="margin-left:6px"></span></button>
       <button class="btn btn-secondary btn-block" style="margin-top:8px" onclick="openLibraryModal()">Biblioteca de ejercicios</button>
-      <div class="panel" style="margin-top:12px">
+      <div class="panel" style="margin-top:12px;display:none" id="trunrev-panel">
         <div class="detail-row" style="align-items:flex-start">
           <span class="row-main" style="flex:1">
-            <span class="row-title">Biblioteca sin revisión (uso personal)</span>
-            <span class="row-sub" style="display:block;margin-top:2px">Permite programar ejercicios de fuerza cuya guía aún no ha sido revisada por un profesional. Úsalo bajo tu responsabilidad y detente si algo te causa dolor.</span>
+            <span class="row-title">Biblioteca sin revisión (modo desarrollo)</span>
+            <span class="row-sub" style="display:block;margin-top:2px">Solo disponible en compilaciones de desarrollo. Permite programar ejercicios cuya guía aún no ha sido revisada por un profesional.</span>
           </span>
           <button class="btn btn-secondary" id="trunrev-btn" style="margin-left:10px;white-space:nowrap" onclick="toggleUnreviewedLib()">—</button>
         </div>
       </div>
-      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Desactivado: las sesiones sin conexión son solo movilidad y cardio suave hasta que se añada contenido revisado. Nunca prescribe dosis, ni ejercicio para compensar comida, ni intensidad máxima.</p>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Las sesiones usan solo contenido revisado: movilidad y cardio suave hasta que se añada la guía profesional de los ejercicios de fuerza. Nunca prescribe dosis, ni ejercicio para compensar comida, ni intensidad máxima.</p>
     </div>
 
     <div class="section">
