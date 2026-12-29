@@ -30,6 +30,7 @@ import * as trainingInventory from '../training/inventory.mjs';
 import * as trainingExecution from '../training/execution.mjs';
 import * as updater from '../updates/updater.mjs';
 import * as nutrition from '../nutrition/review.mjs';
+import * as dayReview from '../ai/review.mjs';   // B01: AI day-review trust contract (IDs only)
 
 // training keeps the legacy engine exports at the top level (back-compat) and adds
 // the 2.1 modules as sub-namespaces, so the UI can adopt them incrementally.
@@ -43,7 +44,7 @@ const training = {
   execution: trainingExecution,
 };
 
-const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, updater, nutrition };
+const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, updater, nutrition, dayReview };
 
 async function nativeKeyProvider(kv) {
   const plugin = globalThis.Capacitor?.Plugins?.SecureKey;

@@ -5743,25 +5743,53 @@ async function calcYesterdayStats(){
   }
 }
 
+// B03: grade is constrained to a closed enum before it ever touches the DOM; any other
+// value renders as the inert '?' placeholder. No model/document string is concatenated
+// into HTML — the whole card is built from local text via textContent.
+var _GRADE_ENUM = ['A','B','C','D','F'];
+function _gradeEnum(g){ return (_GRADE_ENUM.indexOf(g)>=0) ? g : '?'; }
+function _gradeClassOf(g){ return {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[_gradeEnum(g)]||'score-c'; }
+function _reviewSummaryOf(review){
+  if(!review) return '';
+  if(typeof review.summary==='string' && review.summary) return review.summary;
+  // derive from validated messageIds via local text (never a raw model string)
+  var L=_dayReviewLib();
+  if(L && Array.isArray(review.messageIds)) return review.messageIds.map(function(id){return L.reviewMessageText(id);}).filter(Boolean).join(' ');
+  return '';
+}
+// Build the day-score card as a DOM node. Only local text reaches the DOM.
+function _reviewCardNode(review, opts){
+  opts = opts||{};
+  var card=document.createElement('div');
+  card.className='day-score-card'; if(opts.summaryCard){ card.style.margin='0 0 16px'; card.style.display='block'; }
+  var header=document.createElement('div'); header.className='dsc-header';
+  var circle=document.createElement('div'); circle.className='dsc-score-circle '+_gradeClassOf(review&&review.grade);
+  circle.textContent=_gradeEnum(review&&review.grade);          // enum only, never raw
+  var info=document.createElement('div'); info.className='dsc-info';
+  var title=document.createElement('div'); title.className='dsc-title';
+  title.textContent=(opts.titlePrefix||'')+_reviewSummaryOf(review);  // local text, textContent
+  info.appendChild(title);
+  header.appendChild(circle); header.appendChild(info); card.appendChild(header);
+  var badges=(review&&review.badges)||[];
+  if(badges.length){
+    var wrap=document.createElement('div'); wrap.className='dsc-badges';
+    badges.forEach(function(b){
+      var span=document.createElement('span'); span.className='dsc-badge b-neutral';
+      span.textContent=(b&&typeof b.text==='string')?b.text:'';   // local badge text only
+      wrap.appendChild(span);
+    });
+    card.appendChild(wrap);
+  }
+  return card;
+}
 function renderDayScoreInSummary(score){
   if(!score) return;
-  var gradeClass = {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[score.grade]||'score-c';
-  var defStr = '';   // FC21-H05: no calorie-balance line
-  var defColor = 'var(--text-secondary)';
-  var badges = (score.badges||[]).map(function(b){ return '<span class="dsc-badge b-'+_badgeType(b.type)+'">'+esc(b.text)+'</span>'; }).join('');
-  var scoreHtml = '<div class="day-score-card" style="margin:0 0 16px;display:block">'
-    +'<div class="dsc-header"><div class="dsc-score-circle '+gradeClass+'">'+score.grade+'</div>'
-    +'<div class="dsc-info"><div class="dsc-title">'+esc(score.summary||'')+'</div>'
-    +'<div class="dsc-sub" style="color:'+defColor+'">'+defStr+'</div></div></div>'
-    +(badges ? '<div class="dsc-badges">'+badges+'</div>' : '')
-    +(score.coach_message ? '<div style="padding:10px 16px 14px;font-size:13px;color:var(--text2);font-style:italic;border-top:1px solid var(--border)"> '+esc(score.coach_message)+'</div>' : '')
-    +'</div>';
   var body = document.getElementById('wiz-summary-body');
   if(body){
-    // Remove the old kcal preview card if present
+    var node=_reviewCardNode(score,{summaryCard:true});
     var firstDiv = body.querySelector('.wsumm-hardcoded');
-    if(firstDiv) firstDiv.outerHTML = scoreHtml;
-    else body.innerHTML = scoreHtml + body.innerHTML;
+    if(firstDiv) body.replaceChild(node, firstDiv);
+    else body.insertBefore(node, body.firstChild);
   }
   // Store score for home card (updated when user returns home, not now)
   window._pendingDayScore = score;
@@ -5789,9 +5817,10 @@ async function scoreDay(dayData){
     'Ate out: '+(dayData.ate_out||'no')+(dayData.ate_out_desc?' - '+dayData.ate_out_desc:''),
     'Walk yesterday: '+(dayData.walk_yday||'no')+(dayData.walk_duration?' '+dayData.walk_duration+'min '+(dayData.walk_type||''):''),
     'Hardcoded kcal IN: '+(dayData.hardcoded_kcal_in||0)+', Hardcoded kcal OUT: '+(dayData.hardcoded_kcal_out||0),
-    'DAY REVIEW: Review yesterday supportively as overall adequacy of hydration, movement and rest. Do NOT reward skipping meals or eating less, and do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off. No calorie totals, no deficit, no burned figures.',
-    'Badges describe hydration, movement, sleep and consistency only — never a calorie balance or a food judgement.',
-    'Return ONLY: {"score":75,"grade":"B","summary":"Una oración neutral en español sobre hidratación, movimiento y descanso.","coach_message":"Mensaje breve y de apoyo, sin moralizar la comida.","badges":[{"text":"Hidratacion 2.4L","type":"green"}]}'
+    'DAY REVIEW: You do NOT write any prose, score, or judgement. You only SELECT safe tags; the app builds the card from measured facts and its own fixed local text. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
+    'Allowed messageIds: hydration_good, hydration_low, movement_logged, movement_rest_ok, sleep_adequate, sleep_short, consistent_logging, missing_data.',
+    'Allowed badgeIds: hydration, movement, sleep, consistency. Optional grade: one of A,B,C,D,F.',
+    'Return ONLY ids, no text: {"messageIds":["hydration_good","movement_logged"],"badgeIds":["hydration"],"grade":"B"}'
   ].join('\n');
   var res = await fetch('https://api.anthropic.com/v1/messages',{
     method:'POST',
@@ -5800,10 +5829,23 @@ async function scoreDay(dayData){
   });
   if(!res.ok){ var e=await res.json().catch(function(){return{};}); throw new Error('API '+(res.status)+': '+(e.error&&e.error.message||'error')); }
   var data = await res.json();
-  var raw = data.content[0].text.replace(/```json\s*/gi,'').replace(/```\s*/g,'').trim();
-  var m = raw.match(/\{[\s\S]*\}/);
-  if(!m) throw new Error('JSON inválido');
-  return _scrubAiContent(JSON.parse(m[0]));  // strip compensatory/deficit + XSS-sanitize
+  var raw = data.content[0].text;
+  // B01: the model only SELECTS safe ids; the app builds the review from measured facts
+  // and local text. Any invalid/foreign content → neutral local review (never "approved").
+  return _buildDayReview(dayData, raw);
+}
+
+// B01 helper: validate the model's id-only selection against the closed contract, then
+// build the card locally. Model free text, scores and food judgements can never pass.
+function _dayReviewLib(){ return (window.fc2 && fc2.lib && fc2.lib.dayReview) || null; }
+function _buildDayReview(dayData, rawText){
+  var L=_dayReviewLib();
+  if(!L){ return { score:null, grade:null, messageIds:['missing_data'], badges:[], summary:'' }; }
+  var sel=null; try { sel = L.validateReviewResponse(rawText); } catch(e){ sel=null; }
+  var review = L.buildDayReview(dayData, (sel&&sel.ok)?sel:null);
+  // Local, reviewed summary string for legacy consumers (NEVER model text).
+  review.summary = (review.messageIds||[]).map(function(id){ return L.reviewMessageText(id); }).filter(Boolean).join(' ');
+  return review;
 }
 
 async function startGenFromSummary(){
@@ -5925,9 +5967,11 @@ async function scoreAndGenerate(dayData){
     'Do NOT reward skipping meals or eating less; do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
     'Grade: 90-100=A, 75-89=B, 60-74=C, 45-59=D, <45=F.',
     '',
-    '## REQUIRED JSON OUTPUT (no markdown, only JSON) — day review ONLY, no workouts',
-    '{"dayScore":{"score":82,"grade":"B","summary":"Una oración neutral en español sobre hidratación, movimiento y descanso.","coach_message":"Mensaje breve, de apoyo, sin moralizar la comida.","badges":[{"text":"Hidratacion 2.4L","type":"green"},{"text":"Caminata 45min","type":"green"},{"text":"Buen descanso","type":"green"}]}}',
-    'Badges describe hydration, movement, sleep and consistency only. Do NOT reward skipping meals, eating less, or a calorie deficit, and do NOT penalize flexible meals, eating out, rest or missing data. No kcal totals, no deficit, no "burned" figures. All text in Spanish.',
+    '## REQUIRED JSON OUTPUT (no markdown, only JSON) — day review ONLY, no workouts, no prose',
+    'You do NOT write prose, a score, or a judgement. You only SELECT safe tag ids; the app builds the card from measured facts and its own fixed local text.',
+    'Allowed messageIds: hydration_good, hydration_low, movement_logged, movement_rest_ok, sleep_adequate, sleep_short, consistent_logging, missing_data. Allowed badgeIds: hydration, movement, sleep, consistency. Optional grade one of A,B,C,D,F.',
+    '{"dayReview":{"messageIds":["hydration_good","movement_logged"],"badgeIds":["hydration"],"grade":"B"}}',
+    'Return only ids. No kcal, no deficit, no "burned", no food judgement, no free text.',
   ].join('\n');
 
   var res = await fetch('https://api.anthropic.com/v1/messages',{
@@ -5952,17 +5996,15 @@ async function scoreAndGenerate(dayData){
   }
 
   var data = await res.json();
-  var raw = data.content[0].text.replace(/```json\s*/gi,'').replace(/```\s*/g,'').trim();
-  // Extract JSON
-  var jsonMatch = raw.match(/\{[\s\S]*\}/);
-  if(!jsonMatch) throw new Error('Respuesta inválida de Claude');
-  var parsed = JSON.parse(jsonMatch[0]);
-  parsed = deepStripEmoji(parsed);
-  parsed = _scrubAiContent(parsed);  // strip compensatory/deficit + XSS-sanitize
+  var raw = data.content[0].text;
+  // B01: build the review locally from the model's id-only selection. If the model sent
+  // the old prose shape, foreign ids, or garbage, validation fails and we fall back to a
+  // neutral local review derived from measured facts — never an "approved" state.
+  var modelReview = _buildDayReview(dayData, raw);
 
-  // Save day score to daylog — use dayData.dateKey not wizData (may differ)
-  // Use pre-calculated score if stats were already run, else Claude's score
-  var finalScore = (dayData.statsCalculated && dayData.score) ? dayData.score : parsed.dayScore;
+  // Save day review to daylog — use dayData.dateKey not wizData (may differ).
+  // Prefer a locally pre-computed review if stats already ran; else the id-validated one.
+  var finalScore = (dayData.statsCalculated && dayData.score) ? dayData.score : modelReview;
 
   var dKey = dayData.dateKey || todayDateKey();
   var todayLog = load('daylog_'+dKey, dayData);
@@ -5986,19 +6028,11 @@ function renderDayScore(score){
   var cont = document.getElementById('day-score-card');
   if(!cont) return;
   cont.style.display='block';
-  var gradeClass = {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[score.grade]||'score-c';
-  // FC21-H05: no calorie-balance line, no kcal in/out scoreboard. FC21-H08: esc() all AI text.
-  var badges = (score.badges||[]).map(function(b){
-    return '<span class="dsc-badge b-'+_badgeType(b.type)+'">'+esc(b.text)+'</span>';
-  }).join('');
-  cont.innerHTML = '<div class="dsc-header">'
-    +'<div class="dsc-score-circle '+gradeClass+'">'+(score.grade||'?')+'</div>'
-    +'<div class="dsc-info">'
-      +'<div class="dsc-title">Ayer: '+esc(score.summary||'')+'</div>'
-    +'</div>'
-    +'</div>'
-    +(badges?'<div class="dsc-badges">'+badges+'</div>':'')
-    +(score.coach_message?'<div style="padding:10px 16px 14px;font-size:13px;color:var(--text2);font-style:italic;border-top:1px solid var(--border)"> '+esc(score.coach_message)+'</div>':'');
+  // B03: build the card as DOM from local text only — grade is enum-constrained, summary
+  // and badges come from the validated review's local strings, never raw model/doc text.
+  var node=_reviewCardNode(score,{titlePrefix:'Ayer: '});
+  cont.textContent='';
+  while(node.firstChild){ cont.appendChild(node.firstChild); }
 }
 
 
@@ -6379,10 +6413,9 @@ function renderHabitsPanel(){
       var score=l.score;
       var d=new Date(l.date);
       var dateStr=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'][d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1);
-      var grade=score?score.grade:'?';
-      var gradeClass='hg-'+(grade||'c').toLowerCase();
-      var defStr=score?(score.deficit?'▼ -'+Math.abs(score.kcal_net||0)+' kcal':'▲ +'+Math.abs(score.kcal_net||0)+' kcal'):'—';
-      var defColor=score&&score.deficit?'var(--green)':'var(--red)';
+      // B03: grade is enum-constrained before it touches HTML. H05: no kcal/deficit column.
+      var grade=_gradeEnum(score?score.grade:null);
+      var gradeClass='hg-'+(grade==='?'?'c':grade.toLowerCase());
       var quickFlags=[];
       if(l.had_bread) quickFlags.push('');
       if((l.oj_glasses||0)>=2) quickFlags.push('×'+(l.oj_glasses||0));
@@ -6393,15 +6426,11 @@ function renderHabitsPanel(){
       if(l.sleep_under6) quickFlags.push('');
 
       listHtml+='<div class="habit-row" onclick="toggleHabitDetail(\'hd-'+idx+'\')">'
-        +'<div class="habit-grade '+gradeClass+'">'+(grade||'?')+'</div>'
+        +'<div class="habit-grade '+gradeClass+'">'+grade+'</div>'
         +'<div class="habit-row-info">'
-          +'<div class="habit-row-date">'+dateStr+'</div>'
-          +'<div class="habit-row-summary">'+(score?score.summary||'—':'Check-in incompleto')+'</div>'
-          +'<div class="habit-row-detail">'+(quickFlags.join(' ')||'—')+'</div>'
-        +'</div>'
-        +'<div class="habit-row-kcal">'
-          +'<div class="val" style="color:'+defColor+'">'+(score?defStr:'—')+'</div>'
-          +'<div class="lbl">neto</div>'
+          +'<div class="habit-row-date">'+esc(dateStr)+'</div>'
+          +'<div class="habit-row-summary">'+esc(score?(_reviewSummaryOf(score)||'—'):'Check-in incompleto')+'</div>'
+          +'<div class="habit-row-detail">'+esc(quickFlags.join(' ')||'—')+'</div>'
         +'</div>'
         +'</div>'
         +'<div class="habit-detail-card" id="hd-'+idx+'">'
@@ -7557,14 +7586,21 @@ function _fc2Ready(){ return !!(window.fc2 && fc2.ready && fc2.repo && fc2.lib);
 // labeled optional estimate and is preserved; compensation/deficit are not.
 var _AI_FORBIDDEN = ['compensate','compensation','deficit','burnTarget','caloriesBurned','kcalBurn','kcal_net','compensatory'];
 function _san(s){ try{ return (window.fc2&&fc2.lib&&fc2.lib.guardrails)?fc2.lib.guardrails.sanitizeText(s):String(s).replace(/<[^>]*>/g,'').replace(/[<>]/g,''); }catch(e){ return String(s); } }
-function _scrubAiContent(node){
-  if(Array.isArray(node)) return node.map(_scrubAiContent);
+// B03: used only for DOCUMENT/ingestion text now (the day review no longer passes through
+// here — it uses the typed id contract). Recurses into arrays AND objects, bounds depth to
+// stop deeply-nested payloads, drops prototype-polluting keys, and sanitizes scalar strings.
+var _PROTO_KEYS=['__proto__','prototype','constructor'];
+function _scrubAiContent(node, depth){
+  depth = depth||0;
+  if(depth>8) return Array.isArray(node)?[]:(node&&typeof node==='object'?{}:node); // bound depth
+  if(Array.isArray(node)) return node.slice(0,200).map(function(v){ return _scrubAiContent(v, depth+1); });
   if(node && typeof node==='object'){
     var out={};
     Object.keys(node).forEach(function(k){
+      if(_PROTO_KEYS.indexOf(k)>=0) return;          // never copy prototype keys
       if(_AI_FORBIDDEN.indexOf(k)>=0) return;
       var v=node[k];
-      out[k] = (typeof v==='string') ? _san(v) : _scrubAiContent(v);
+      out[k] = (typeof v==='string') ? _san(v) : _scrubAiContent(v, depth+1);
     });
     return out;
   }

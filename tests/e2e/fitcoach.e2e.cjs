@@ -956,6 +956,49 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 25: FC21-B03/B01 — day-review render is XSS-safe and model free text
+  //    never becomes coaching authority. Resolves the REAL DOM. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'User', onboardingComplete: true, apiKey: '' }));
+      window.__xss_fired = false;
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const L = window.fc2.lib.dayReview;
+      // 1) the contract refuses the old prose/free-text shape outright
+      const rejectsProse = L.validateReviewResponse({ score: 90, grade: 'B', summary: 'x', coach_message: 'eat less', badges: [{ text: 'y', type: 'green' }] }).ok === false;
+      // 2) a malicious "score" object must not inject into the DOM when rendered
+      const cont = document.getElementById('day-score-card');
+      let rendered = false, circleText = null, hasInjected = null;
+      if (cont && typeof window.renderDayScore === 'function') {
+        window.renderDayScore({
+          grade: ['<img src=x onerror="window.__xss_fired=true">'],
+          summary: '<img src=x onerror="window.__xss_fired=true">malicioso',
+          badges: [{ id: 'z', text: '<svg onload="window.__xss_fired=true">' }],
+          messageIds: [],
+        });
+        rendered = true;
+        const circle = cont.querySelector('.dsc-score-circle');
+        circleText = circle ? circle.textContent : null;
+        hasInjected = !!cont.querySelector('img, svg, script');
+      }
+      await new Promise((res) => setTimeout(res, 30));
+      // 3) a legitimate validated review renders from local text
+      const good = L.buildDayReview({ water_glasses: 4, walk_duration: 30, sleep_score: 9, wizardComplete: true });
+      return { rejectsProse, rendered, circleText, hasInjected, xss: window.__xss_fired, goodGrade: good.grade, goodHasLocalBadges: good.badges.every((x) => typeof x.text === 'string' && x.text.length > 0) };
+    });
+    check('B01: review contract rejects free-text prose/coach_message/badge text', r.rejectsProse === true);
+    check('B03: malicious grade/summary/badge do not inject DOM nodes', r.rendered === true && r.hasInjected === false);
+    check('B03: grade renders as the inert enum placeholder, not raw payload', r.circleText === '?');
+    check('B03: no injected handler executed', r.xss === false);
+    check('B01: a valid review builds from local text (grade enum + local badge text)', ['A','B','C','D','F'].includes(r.goodGrade) && r.goodHasLocalBadges === true);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
