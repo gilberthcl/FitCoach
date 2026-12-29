@@ -29,6 +29,37 @@ test('buildExtractionRequest rejects empty / unsupported files', () => {
   assert.throws(() => buildExtractionRequest({ files: [{ kind: 'video', dataBase64: b64 }] }));
 });
 
+test('FC21-DOC2: prompt generalizes to any medical document (not only BIA/labs)', () => {
+  const req = buildExtractionRequest({ documentType: 'unknown', files: [{ kind: 'image', dataBase64: b64 }] });
+  const txt = req.messages[0].content.at(-1).text;
+  assert.ok(/documento medico|salud/i.test(txt));                 // framed as any health doc
+  assert.ok(/no interpretes|no diagnostiques|no recomiendes/i.test(txt)); // no clinical advice
+  assert.ok(txt.includes('source.quote'));                        // still demands a citation
+});
+
+test('FC21-DOC2: any medical doc type is processed — lab + vitals values are captured', () => {
+  // Declared type is just a hint; the pipeline captures every quote-backed measurement
+  // regardless, so an "other"/vitals document works exactly like a BIA one.
+  const resp = JSON.stringify({
+    documentType: 'vitals',
+    observations: [
+      { rawLabel: 'Glucosa en ayunas', originalValue: 92, valueType: 'number', originalUnit: 'mg/dL', source: { page: 1, quote: 'Glucosa 92 mg/dL' }, confidence: 'high' },
+      { rawLabel: 'Presión arterial', originalValue: '120/80', valueType: 'text', originalUnit: 'mmHg', source: { page: 1, quote: 'PA 120/80 mmHg' }, confidence: 'high' },
+      { rawLabel: 'Colesterol HDL', originalValue: 58, valueType: 'number', originalUnit: 'mg/dL', source: { page: 1, quote: 'HDL 58 mg/dL' }, confidence: 'medium' },
+    ],
+  });
+  const ex = parseExtraction(resp);
+  assert.equal(ex.observations.length, 3);
+  assert.equal(ex.observations[0].metric, Metric.GLUCOSE);
+  assert.equal(ex.observations[1].metric, Metric.BLOOD_PRESSURE);
+  assert.equal(ex.observations[2].metric, Metric.HDL);
+  // Clinical values are NOT unit-converted — the original value/unit are preserved verbatim.
+  const recs = toProposedRecords(ex);
+  const glu = recs.find(r => r.data.metric === Metric.GLUCOSE);
+  assert.equal(glu.data.originalValue, 92);
+  assert.equal(glu.data.canonical, null);                         // no fabricated conversion
+});
+
 test('parseExtraction accepts only observations with a source quote', () => {
   const resp = JSON.stringify({
     documentType: 'lab_result',
@@ -135,7 +166,26 @@ test('classifyMetric distinguishes same-unit body-composition metrics', () => {
   assert.equal(classifyMetric('IMC'), Metric.BMI);
   assert.equal(classifyMetric('Cintura'), Metric.WAIST);
   assert.equal(classifyMetric('Altura'), Metric.HEIGHT);
-  assert.equal(classifyMetric('Hemoglobina glicosilada'), Metric.UNKNOWN); // unrelated lab value
+});
+
+test('FC21-DOC2: classifyMetric recognizes common clinical labs/vitals (any medical doc)', () => {
+  assert.equal(classifyMetric('Hemoglobina glicosilada'), Metric.HBA1C);
+  assert.equal(classifyMetric('HbA1c'), Metric.HBA1C);
+  assert.equal(classifyMetric('Glucosa en ayunas'), Metric.GLUCOSE);
+  assert.equal(classifyMetric('Glucose'), Metric.GLUCOSE);
+  assert.equal(classifyMetric('Colesterol HDL'), Metric.HDL);
+  assert.equal(classifyMetric('LDL cholesterol'), Metric.LDL);
+  assert.equal(classifyMetric('Triglicéridos'), Metric.TRIGLYCERIDES);
+  assert.equal(classifyMetric('Colesterol total'), Metric.CHOLESTEROL_TOTAL);
+  assert.equal(classifyMetric('Presión arterial'), Metric.BLOOD_PRESSURE);
+  assert.equal(classifyMetric('Frecuencia cardíaca'), Metric.HEART_RATE);
+  // Clinical metrics are identified but NOT unit-converted (mg/dL, mmHg, bpm are kept as-is).
+  assert.equal(metricDimension(Metric.GLUCOSE), null);
+  assert.equal(metricDimension(Metric.BLOOD_PRESSURE), null);
+  // Lipid specifics win over the generic "colesterol total" rule.
+  assert.notEqual(classifyMetric('Colesterol HDL'), Metric.CHOLESTEROL_TOTAL);
+  // A label with no known metric still falls through to UNKNOWN (captured as a raw observation).
+  assert.equal(classifyMetric('Vitamina D 25-OH'), Metric.UNKNOWN);
 });
 
 test('metricDimension groups masses together but keeps weight distinct identity', () => {

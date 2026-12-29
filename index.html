@@ -8259,9 +8259,20 @@ function renderDocs(){
     hist = '<div class="section"><div class="section-head"><h2>Historial</h2></div><p class="caption" style="padding:12px 0">Aún no hay observaciones confirmadas.</p></div>';
   }
   b.innerHTML =
-    '<div class="notice" style="margin-bottom:16px">Sube un PDF de laboratorio o una foto (p. ej. una báscula de composición). La IA extrae los valores legibles con su cita; <b>tú confirmas cada uno</b> antes de guardarlo. Los datos del documento se envían a Anthropic para procesarlos; nada se guarda sin tu confirmación.</div>'
+    '<div class="notice" style="margin-bottom:16px">Sube cualquier documento médico o de salud —laboratorio, composición corporal, signos vitales, antropometría, informe clínico, receta u otro— como PDF o foto. La IA extrae los valores legibles con su cita; <b>tú confirmas cada uno</b> antes de guardarlo. Los datos del documento se envían a Anthropic para procesarlos; nada se guarda sin tu confirmación.</div>'
     +'<div class="panel">'
-    +_fld('Tipo de documento','<select id="doc-type" class="input"><option value="lab_result">Laboratorio</option><option value="body_composition">Composición corporal (BIA)</option><option value="unknown">Otro</option></select>')
+    +_fld('Tipo de documento','<select id="doc-type" class="input">'
+      +'<option value="lab_result">Laboratorio (sangre/orina)</option>'
+      +'<option value="body_composition">Composición corporal (BIA)</option>'
+      +'<option value="dexa">Densitometría / DEXA</option>'
+      +'<option value="vitals">Signos vitales (presión, FC, SpO₂)</option>'
+      +'<option value="anthropometry">Antropometría (peso, talla, perímetros)</option>'
+      +'<option value="clinical_note">Informe / nota médica</option>'
+      +'<option value="imaging_report">Imagenología (rayos X, eco, RM)</option>'
+      +'<option value="prescription">Receta / medicación</option>'
+      +'<option value="nutrition_report">Plan nutricional</option>'
+      +'<option value="unknown">Otro documento médico</option>'
+      +'</select>')
     +_fld('Archivo (PDF o imagen)','<input id="doc-file" type="file" accept="application/pdf,image/*" class="input">')
     +'<button class="btn btn-primary btn-block" onclick="docsExtract()"><svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-plus"/></svg> Extraer datos</button>'
     +'</div>'
@@ -8308,7 +8319,7 @@ function renderExtractionResult(ex){
   var res=document.getElementById('docs-result'); if(!res) return;
   var props=window._pendingExtraction||[];
   if(!props.length){ res.innerHTML='<div style="color:var(--text3);padding:12px 0">No se encontraron valores con cita verificable. '+(ex.limitations?_esc(ex.limitations):'')+'</div>'; return; }
-  var METRIC_ES={body_weight:'Peso corporal',fat_mass:'Masa grasa',fat_percent:'% grasa',skeletal_muscle_mass:'Músculo esquelético',muscle_mass:'Masa muscular',lean_mass:'Masa magra',bone_mass:'Masa ósea',visceral_fat:'Grasa visceral',body_water:'Agua corporal',bmi:'IMC',waist:'Cintura',height:'Altura',unknown:'Sin clasificar'};
+  var METRIC_ES={body_weight:'Peso corporal',fat_mass:'Masa grasa',fat_percent:'% grasa',skeletal_muscle_mass:'Músculo esquelético',muscle_mass:'Masa muscular',lean_mass:'Masa magra',bone_mass:'Masa ósea',visceral_fat:'Grasa visceral',body_water:'Agua corporal',bmi:'IMC',waist:'Cintura',height:'Altura',glucose:'Glucosa',hba1c:'HbA1c',cholesterol_total:'Colesterol total',hdl:'Colesterol HDL',ldl:'Colesterol LDL',triglycerides:'Triglicéridos',blood_pressure:'Presión arterial',heart_rate:'Frecuencia cardíaca',unknown:'Sin clasificar'};
   var rows=props.map(function(p,i){
     var d=p.data; var canon=d.canonical?(' → '+d.canonical.value+' '+d.canonical.unit):'';
     var metricLbl=METRIC_ES[d.metric]||d.metric||'Sin clasificar';

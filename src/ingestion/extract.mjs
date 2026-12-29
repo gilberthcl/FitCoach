@@ -41,6 +41,17 @@ export const Metric = Object.freeze({
   BMI: 'bmi',
   WAIST: 'waist',
   HEIGHT: 'height',
+  // Common clinical measurements (labs / vitals). We identify them so they get a readable
+  // label and group over time; we do NOT convert their units (mg/dL, mmHg, bpm are kept as-is)
+  // and we never interpret, flag ranges, or advise — that stays the user's and their clinician's.
+  GLUCOSE: 'glucose',
+  HBA1C: 'hba1c',
+  CHOLESTEROL_TOTAL: 'cholesterol_total',
+  HDL: 'hdl',
+  LDL: 'ldl',
+  TRIGLYCERIDES: 'triglycerides',
+  BLOOD_PRESSURE: 'blood_pressure',
+  HEART_RATE: 'heart_rate',
   UNKNOWN: 'unknown',
 });
 
@@ -56,6 +67,15 @@ const METRIC_RULES = [
   [Metric.BMI,                  /(\bimc\b|\bbmi\b|[ií]ndice\s+de\s+masa\s+corporal|body\s*mass\s*index)/i],
   [Metric.WAIST,                /(cintura|per[ií]metro\s+abdominal|waist)/i],
   [Metric.HEIGHT,               /(\baltura\b|\btalla\b|\bestatura\b|\bheight\b)/i],
+  // Clinical labs / vitals. Specific lipids before any generic cholesterol wording.
+  [Metric.HBA1C,                /(hba1c|hemoglobina\s+gluc|hemoglobina\s+glic|\ba1c\b)/i],
+  [Metric.GLUCOSE,              /(glucosa|glucemia|glucose)/i],
+  [Metric.HDL,                  /(\bhdl\b|colesterol\s+hdl|hdl\s+cholesterol)/i],
+  [Metric.LDL,                  /(\bldl\b|colesterol\s+ldl|ldl\s+cholesterol)/i],
+  [Metric.TRIGLYCERIDES,        /(triglic[eé]ridos|triglycerides)/i],
+  [Metric.CHOLESTEROL_TOTAL,    /(colesterol\s+total|total\s+cholesterol)/i],
+  [Metric.BLOOD_PRESSURE,       /(presi[oó]n\s+arterial|tensi[oó]n\s+arterial|blood\s+pressure|sist[oó]lica|diast[oó]lica)/i],
+  [Metric.HEART_RATE,           /(frecuencia\s+card[ií]aca|heart\s+rate|\bpulso\b|\bbpm\b)/i],
   // Body weight LAST and only when no fat/muscle/lean qualifier is present.
   [Metric.BODY_WEIGHT,          /(peso\s+corporal|peso\s+actual|body\s*weight|\bpeso\b|\bweight\b|\bmasa\s+corporal\b)/i],
 ];
@@ -98,8 +118,12 @@ export function buildExtractionRequest({ documentType = 'unknown', files = [], i
     type: 'text',
     text:
       `Tipo de documento declarado: ${documentType}. ` +
-      `Transcribe SOLO lo legible, con su ubicacion (pagina) y unidad original; no completes faltantes; ` +
-      `no confundas grafico, rango, meta y medicion. Cada observacion debe incluir una cita textual (source.quote) del documento. ` +
+      `Es un documento medico o de salud (puede ser laboratorio, composicion corporal, signos vitales, ` +
+      `antropometria, informe clinico, receta u otro). Transcribe TODA medicion legible con su etiqueta, ` +
+      `valor, unidad original, fecha de medicion si aparece, y su ubicacion (pagina); por ejemplo peso, ` +
+      `grasa, musculo, glucosa, HbA1c, lipidos, presion arterial, frecuencia cardiaca, u otros valores. ` +
+      `No completes faltantes ni inventes; no interpretes, diagnostiques ni recomiendes; solo transcribe lo que dice el documento. ` +
+      `No confundas grafico, rango de referencia, meta y medicion. Cada observacion debe incluir una cita textual (source.quote) del documento. ` +
       `Manten cada cita breve (maximo ~120 caracteres, solo el fragmento con el dato) para no exceder el limite de salida. ` +
       (instructions ? instructions + ' ' : '') +
       `Devuelve SOLO un objeto JSON con esta forma (sin texto adicional):\n${EXTRACTION_SCHEMA_HINT}`,
