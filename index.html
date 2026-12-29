@@ -1732,7 +1732,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
       <div style="font-size:13px;font-weight:700;color:var(--accent2);margin-bottom:8px"> ¿Cómo dormiste anoche?</div>
       <div class="wq-slider-wrap">
         <div class="wq-slider-row">
-          <input type="range" class="wq-slider" id="wq-sleep-slider" min="1" max="10" value="6" oninput="wizSliderUpdate('wq-sleep-val',this.value,'sleep')">
+          <input type="range" class="wq-slider" id="wq-sleep-slider" min="1" max="10" value="6" oninput="wizTouched.sleep_score=true; wizSliderUpdate('wq-sleep-val',this.value,'sleep')">
           <div class="wq-slider-val" id="wq-sleep-val">6</div>
         </div>
         <div class="wq-slider-hints"><span>Terrible</span><span>Perfecto</span></div>
@@ -2330,6 +2330,9 @@ function load(k,def){
 // Honest helpers: never fabricate missing personal data in prompts/UI.
 function _num(x){ return (typeof x==='number' && isFinite(x)) ? x : null; }
 function _pv(x,u){ return (x==null) ? 'desconocido' : (x+(u||'')); }
+// FC21-F04: a value for AI prompts that renders absence as the explicit token "unknown"
+// (never 0/5). Only a real recorded number is shown.
+function _pvn(x,u){ return (typeof x==='number' && isFinite(x)) ? (x+(u||'')) : 'unknown'; }
 
 // ═══════════════════════════════════════════════════════════════
 // EXERCISE IMAGE MAP (GitHub free DB)
@@ -5184,10 +5187,10 @@ function buildWizardSummaryHTML(d){
     return '<div class="wsumm-row"><span class="wsumm-label">'+label+'</span>'+val(text,cls)+'</div>';
   }
 
-  // Sleep
-  var sleepScore = d.sleep_score||5;
-  var sleepCls = sleepScore>=7?'good':sleepScore>=5?'warn':'bad';
-  var sleepTxt = sleepScore+'/10'+(d.sleep_under6?' · Menos de 6h':'');
+  // Sleep — FC21-F04: show "Sin dato" when absent; never the default 5.
+  var sleepScoreR = _wnum(d.sleep_score);
+  var sleepCls = sleepScoreR==null?'neutral':sleepScoreR>=7?'good':sleepScoreR>=5?'warn':'bad';
+  var sleepTxt = sleepScoreR==null?'Sin dato':(sleepScoreR+'/10'+(d.sleep_under6?' · Menos de 6h':''));
 
   // Breakfast
   var bkTxt = {no:'No desayuné',light:'Algo ligero',yes:'Sí desayuné'}[d.breakfast]||(d.breakfast||'—');
@@ -5195,25 +5198,26 @@ function buildWizardSummaryHTML(d){
   if(d.had_bread) bkTxt += ' · Pan';
   var bkCls = 'neutral';
 
-  // Water
-  var water = d.water_glasses||0;
-  var waterCls = water>=4?'good':'neutral';
-  var waterTxt = water+' botellas 600ml ('+(water*600)+'ml)';
+  // Water — FC21-F04: "Sin dato" when absent; an explicit 0 shows as 0.
+  var waterR = _wnum(d.water_glasses);
+  var waterCls = waterR==null?'neutral':waterR>=4?'good':'neutral';
+  var waterTxt = waterR==null?'Sin dato':(waterR+' botellas 600ml ('+(waterR*600)+'ml)');
 
   // OJ
-  var oj = d.oj_glasses||0;
+  var ojR = _wnum(d.oj_glasses);
   var ojCls = 'neutral';
-  var ojTxt = oj===0?'No tomé':oj+' vaso'+(oj>1?'s':'');
+  var ojTxt = ojR==null?'Sin dato':(ojR===0?'No tomé':ojR+' vaso'+(ojR>1?'s':''));
 
   // Jet
-  var jetL = d.jet_large||0, jetS = d.jet_small||0, jetT = jetL+jetS;
-  var jetTxt = jetT===0?'No tomé':(jetL?jetL+' grande(s)':'')+( jetS?' '+(jetS)+' pequeño(s)':'');
-  var jetCls = 'neutral';
+  var jetLR=_wnum(d.jet_large), jetSR=_wnum(d.jet_small);
+  var jetTxt, jetCls='neutral';
+  if(jetLR==null && jetSR==null){ jetTxt='Sin dato'; }
+  else { var jL=jetLR||0, jS=jetSR||0; jetTxt=(jL+jS)===0?'No tomé':((jL?jL+' grande(s)':'')+(jS?' '+jS+' pequeño(s)':'')); }
 
   // Coke
-  var coke = d.coke_zero||0;
-  var cokeTxt = coke===0?'No tomé':coke+' vaso'+(coke>1?'s grandes':'');
-  var cokeCls = coke<=1?'neutral':'warn';
+  var cokeR = _wnum(d.coke_zero);
+  var cokeTxt = cokeR==null?'Sin dato':(cokeR===0?'No tomé':cokeR+' vaso'+(cokeR>1?'s grandes':''));
+  var cokeCls = (cokeR==null||cokeR<=1)?'neutral':'warn';
 
   // Dinner
   var dinVolMap = {small:'poco',medium:'normal',large:'mucho'};
@@ -5515,6 +5519,10 @@ function openWizard(){
     date: new Date().toISOString(),
     dateKey: todayKey,
   };
+  // FC21-F04: nothing is "answered" until the user actually interacts with a control. An
+  // untouched slider/stepper leaves its field ABSENT (null), never its default value.
+  wizTouched = {};
+  wizStepperVals = {};
   checkYesterdayWalkDuplicate();
   buildWizStepDots();
   showWizStep(WIZ_ORDER[0]);
@@ -5625,8 +5633,10 @@ function wizSaveStep(n){
     wizData.cheat_desc=ct?ct.value.trim():'';
   }
   if(n==='SL'){
+    // FC21-F04: record sleep only if the user actually moved the slider; otherwise leave it
+    // absent (null), never the default 6/5. A notes field left blank stays an empty note.
     var sl=document.getElementById('wq-sleep-slider');
-    wizData.sleep_score=sl?parseInt(sl.value):5;
+    if(wizTouched.sleep_score && sl){ wizData.sleep_score=parseInt(sl.value); }
     var fn=document.getElementById('wq-feel-notes');
     wizData.feeling_notes=fn?fn.value.trim():'';
   }
@@ -5640,17 +5650,18 @@ function wizSaveStep(n){
     if(wizData.walk_today==='yes') wizData.walk_today_logged=true;
   }
   if(n==='DR'){
-    var wn=document.getElementById('wq-water-num');
-    var on=document.getElementById('wq-oj-num');
-    var jl=document.getElementById('wq-jet-large-num');
-    var js2=document.getElementById('wq-jet-small-num');
-    var cn=document.getElementById('wq-coke-num');
-    wizData.water_glasses=wn?parseInt(wn.textContent):2;
-    wizData.oj_glasses=on?parseInt(on.textContent):0;
-    wizData.jet_large=jl?parseInt(jl.textContent):0;
-    wizData.jet_small=js2?parseInt(js2.textContent):0;
-    wizData.jet_count=(wizData.jet_large||0)+(wizData.jet_small||0);
-    wizData.coke_zero=cn?parseInt(cn.textContent):0;
+    // FC21-F04: record a drink count ONLY if the user touched that stepper. An untouched
+    // stepper leaves the field ABSENT (null) — we never read the DOM default as an answer,
+    // and we distinguish "no answer" (null) from an explicit zero the user dialed in.
+    if(wizTouched.water_glasses) wizData.water_glasses=wizStepperVals.water_glasses;
+    if(wizTouched.oj_glasses)    wizData.oj_glasses=wizStepperVals.oj_glasses;
+    if(wizTouched.jet_large)     wizData.jet_large=wizStepperVals.jet_large;
+    if(wizTouched.jet_small)     wizData.jet_small=wizStepperVals.jet_small;
+    if(wizTouched.coke_zero)     wizData.coke_zero=wizStepperVals.coke_zero;
+    // jet_count is a sum of whatever was recorded; absent only if neither was touched.
+    if(wizTouched.jet_large || wizTouched.jet_small){
+      wizData.jet_count=(_wnum(wizData.jet_large)||0)+(_wnum(wizData.jet_small)||0);
+    }
   }
   if(n==='DN'){
     var dt=document.getElementById('wq-din-text');
@@ -5751,11 +5762,13 @@ function wizSelect(key, val){
 
 // Stepper (number +/-)
 var wizStepperVals = {};
+var wizTouched = {};   // FC21-F04: which controls the user actually interacted with
 function wizStep(key, delta, displayId, min, max){
-  wizStepperVals[key] = wizStepperVals[key]===undefined ? 
+  wizStepperVals[key] = wizStepperVals[key]===undefined ?
     (key==='water_glasses'?4:0) : wizStepperVals[key];
   wizStepperVals[key] = Math.max(min, Math.min(max, wizStepperVals[key]+delta));
   wizData[key] = wizStepperVals[key];
+  wizTouched[key] = true;   // F04: an explicit +/- counts as an answer (even landing on 0)
   var el=document.getElementById(displayId);
   if(el) el.textContent=wizStepperVals[key];
 }
@@ -5763,11 +5776,15 @@ function wizStep(key, delta, displayId, min, max){
 // Duration selector
 function wizDuration(key, val, el){
   wizData[key]=val;
+  wizTouched[key]=true;
   // Clear all siblings
   var parent=el.parentElement;
   if(parent){ Array.from(parent.children).forEach(function(c){c.classList.remove('selected');}); }
   el.classList.add('selected');
 }
+
+// FC21-F04: a recorded numeric value, or null when absent. NEVER coerces absence to 0/5.
+function _wnum(v){ return (typeof v==='number' && isFinite(v)) ? v : null; }
 
 // ─── FINISH WIZARD ───
 async function wizFinish(){
@@ -5788,18 +5805,18 @@ async function wizFinish(){
   hardcoded_kcal_in += lunchKcal;
   wizData.lunch_kcal = lunchKcal;
 
-  // OJ
-  var oj = wizData.oj_glasses||0;
+  // OJ (kcal estimate only from a recorded count; absence contributes nothing and no flag)
+  var oj = _wnum(wizData.oj_glasses)||0;
   hardcoded_kcal_in += oj * KCAL.oj_glass;
-  if(oj>0) flags.push(oj+' vaso'+(oj>1?'s':'')+' de jugo (+'+(oj*KCAL.oj_glass)+' kcal)');
+  if(oj>0) flags.push(oj+' vaso'+(oj>1?'s':'')+' de jugo (+'+(oj*KCAL.oj_glass)+' kcal est.)');
 
   // Jet / energy drinks
-  var jet = wizData.jet_count||0;
+  var jet = _wnum(wizData.jet_count)||0;
   hardcoded_kcal_in += jet * KCAL.jet_zero;
   if(jet>=2) flags.push(' '+jet+' energéticas: puede afectar sueño y cortisol');
 
-  // Coke zero — almost zero calories but flag habit
-  if((wizData.coke_zero||0)>=2) flags.push('Coca Zero en exceso: ácidos pueden afectar metabolismo');
+  // Coke zero — almost zero calories but flag habit (only on a recorded count)
+  if((_wnum(wizData.coke_zero)||0)>=2) flags.push('Coca Zero en exceso: ácidos pueden afectar metabolismo');
 
   // Night snacking
   if(wizData.night_snack==='little') hardcoded_kcal_in += KCAL.night_snack_little;
@@ -5813,19 +5830,23 @@ async function wizFinish(){
   if(wizData.excess_carbs==='yes') hardcoded_kcal_in += KCAL.excess_rice;
   if(wizData.excess_carbs==='moderate') hardcoded_kcal_in += Math.round(KCAL.excess_rice/2);
 
-  // Sleep penalty flag
-  var sleepScore = wizData.sleep_score||5;
+  // Sleep penalty flag — ONLY from a recorded score. Absence (null) raises NO alert.
+  var sleepScore = _wnum(wizData.sleep_score);
   var sleepUnder6 = wizData.sleep_under6;
-  if(sleepUnder6||sleepScore<=4) flags.push(' Sueño insuficiente: prioriza el descanso; afecta la recuperación y la energía');
+  if(sleepScore!=null && (sleepUnder6||sleepScore<=4)) flags.push(' Sueño insuficiente: prioriza el descanso; afecta la recuperación y la energía');
 
-  // Water bonus
-  var water = wizData.water_glasses||0;
-  if(water>=4) flags.push(' '+water+' botellas de agua: bien hidratado');
-  else if(water>=2) flags.push(' Solo '+water+' botella'+(water===1?'':'s')+' de agua — intenta llegar a 4');
-  else if(water<2) flags.push(' Muy poca agua: '+water+' botellas — riesgo de deshidratación');
+  // Water flag — ONLY from a recorded count. FC21-F04: an ABSENT water answer (null) must
+  // NEVER be read as "0 bottles" and must NEVER raise a dehydration alert. An explicit 0 the
+  // user dialed in is a real answer and is flagged.
+  var water = _wnum(wizData.water_glasses);
+  if(water!=null){
+    if(water>=4) flags.push(' '+water+' botellas de agua: bien hidratado');
+    else if(water>=2) flags.push(' Solo '+water+' botella'+(water===1?'':'s')+' de agua — intenta llegar a 4');
+    else flags.push(' Muy poca agua: '+water+' botella'+(water===1?'':'s')+' — intenta hidratarte más');
+  }
 
-  // Walk/jog burn (yesterday)
-  var walkMin = wizData.walk_duration||0;
+  // Walk/jog burn (yesterday) — only from a recorded duration
+  var walkMin = _wnum(wizData.walk_duration)||0;
   var walkType = wizData.walk_type||'walk';
   if(walkMin>0){
     var burnRate = walkType==='jog'?KCAL.jog_per_min:walkType==='mix'?KCAL.mix_per_min:KCAL.walk_per_min;
@@ -5973,12 +5994,12 @@ async function scoreDay(dayData){
     'ATHLETE: '+(profile.name||'the user')+', '+_pv(cwv,'kg')+', BMI '+(bmi!=null?bmi.toFixed(1):'desconocido')+' ('+bmiCat.label+')',
     'CONFIRMED HEALTH DATA (user-verified; respect, do not re-estimate) — treatment: '+(_treatmentContext()||'none')+'; observations: '+(_confirmedObservationsSummary(6)||'none')+'; restrictions: '+(_confirmedRestrictions()||'none'),
     'OFF-PLAN MEAL YESTERDAY: '+(dayData.cheat_day==='yes'?'YES ('+( dayData.cheat_intensity||'unknown')+') — '+( dayData.cheat_desc||'no description')+'  NOTE: never penalize eating off-plan; treat it as normal and supportive':'No, typical day'),
-    'Sleep: '+(dayData.sleep_score||5)+'/10'+(dayData.sleep_under6?' (UNDER 6H)':''),
+    'Sleep: '+(_wnum(dayData.sleep_score)!=null?_pvn(dayData.sleep_score,'/10')+(dayData.sleep_under6?' (UNDER 6H)':''):'unknown'),
     'Breakfast: '+(dayData.breakfast||'unknown')+(dayData.breakfast_desc?' - '+dayData.breakfast_desc:'')+(dayData.had_bread?' [BREAD]':''),
-    'Lunch: '+(dayData.lunch_kcal!=null?dayData.lunch_kcal+' kcal (user-provided)':'unknown')+' ('+(dayData.lunch||'normal')+')',
-    'Water: '+(dayData.water_glasses||0)+' x 600ml bottles',
-    'OJ: '+(dayData.oj_glasses||0)+' glasses',
-    'Jet large: '+(dayData.jet_large||0)+', Jet small: '+(dayData.jet_small||0)+', Coke Zero: '+(dayData.coke_zero||0)+' big glasses',
+    'Lunch: '+(dayData.lunch_kcal!=null?dayData.lunch_kcal+' kcal (app estimate from meal size, NOT measured)':'unknown')+' ('+(dayData.lunch||'unknown')+')',
+    'Water (600ml bottles): '+_pvn(dayData.water_glasses),
+    'OJ glasses: '+_pvn(dayData.oj_glasses),
+    'Jet large: '+_pvn(dayData.jet_large)+', Jet small: '+_pvn(dayData.jet_small)+', Coke Zero big glasses: '+_pvn(dayData.coke_zero),
     'Dinner: '+(dayData.dinner||'none')+(dayData.dinner_desc?' - '+dayData.dinner_desc+' (vol: '+(dayData.dinner_volume||'?')+')':''),
     'Night snacking: '+(dayData.night_snack||'no'),
     'Other snacks/drinks: '+((dayData.snacks_list&&dayData.snacks_list.length)?dayData.snacks_list.join(', ')+' (+'+( dayData.snacks_kcal||0)+' kcal hardcoded)':'none')+(dayData.snacks_other?' Extra: '+dayData.snacks_other:''),
@@ -6066,7 +6087,7 @@ async function scoreAndGenerate(dayData){
   var logKeys = load('daylog_keys',[]);
   var weekLogs = logKeys.slice(-7).map(function(k){ return load('daylog_'+k,null); }).filter(Boolean);
   var weekContext = weekLogs.map(function(l){
-    return l.dateKey+': sleep='+( l.sleep_score||'?')+'/10, OJ='+( l.oj_glasses||0)+', agua='+( l.water_glasses||0)+'v, picar='+( l.night_snack||'no')+', walk='+( l.walk_duration||0)+'min';
+    return l.dateKey+': sleep='+_pvn(l.sleep_score,'/10')+', OJ='+_pvn(l.oj_glasses)+', agua='+_pvn(l.water_glasses)+'v, picar='+( l.night_snack||'no')+', walk='+_pvn(l.walk_duration,'min');
   }).join(' | ');
 
   var exList = profile.level==='beginner'
@@ -6109,12 +6130,12 @@ async function scoreAndGenerate(dayData){
     stage,
     '',
     '## YESTERDAY\'S HABITS (to score)',
-    'Sleep: '+(dayData.sleep_score||5)+'/10'+(dayData.sleep_under6?' (LESS THAN 6 HOURS — cortisol risk)':''),
+    'Sleep: '+(_wnum(dayData.sleep_score)!=null?_pvn(dayData.sleep_score,'/10')+(dayData.sleep_under6?' (LESS THAN 6 HOURS — cortisol risk)':''):'unknown'),
     'Breakfast: '+(dayData.breakfast||'unknown')+(dayData.breakfast_desc?' — '+dayData.breakfast_desc:'')+(dayData.had_bread?' [ATE BREAD]':''),
     'Lunch: free-style (not tracked in detail). Estimated '+(dayData.lunch_kcal||950)+' kcal ('+(dayData.lunch||'normal')+' portion). Do not ask for more detail — this is intentional.',
-    'Water: '+(dayData.water_glasses||0)+' bottles of 600ml (goal: 4 bottles = 2.4L)',
-    'OJ: '+(dayData.oj_glasses||0)+' glasses (~'+(( dayData.oj_glasses||0)*120)+' kcal sugar)',
-    'Energy drinks: Jet large 600ml: '+(dayData.jet_large||0)+', Jet small 350ml: '+(dayData.jet_small||0)+', Coke Zero: '+(dayData.coke_zero||0)+' big glasses',
+    'Water (600ml bottles, goal 4 = 2.4L): '+_pvn(dayData.water_glasses),
+    'OJ glasses: '+_pvn(dayData.oj_glasses)+(_wnum(dayData.oj_glasses)?' (~'+(dayData.oj_glasses*120)+' kcal sugar, estimate)':''),
+    'Energy drinks: Jet large 600ml: '+_pvn(dayData.jet_large)+', Jet small 350ml: '+_pvn(dayData.jet_small)+', Coke Zero big glasses: '+_pvn(dayData.coke_zero),
     'Dinner: '+(dayData.dinner||'unknown')+(dayData.dinner_desc?' — '+dayData.dinner_desc+' [volume: '+(dayData.dinner_volume||'?')+']':''),
     'Night snacking: '+(dayData.night_snack||'no'),
     'Excess carbs/rice: '+(dayData.excess_carbs||'no'),
@@ -6528,9 +6549,9 @@ function renderHabitsPanel(){
     var daysLogged=logs.length;
     var walkDays=logs.filter(function(l){return l.walk_yday==='yes'||l.walk_today==='yes';}).length;
 
-    setEl('sh-sleep',avgSleep.toFixed(1)+'/10');
-    setEl('sh-sleep-sub', avgSleep>=7?' Buen descanso':avgSleep>=5?' Puede mejorar':' Insuficiente');
-    setEl('sh-water',avgWater.toFixed(1));
+    setEl('sh-sleep', avgSleep==null?'Sin dato':avgSleep.toFixed(1)+'/10');
+    setEl('sh-sleep-sub', avgSleep==null?'Sin registros de sueño':avgSleep>=7?' Buen descanso':avgSleep>=5?' Puede mejorar':' Insuficiente');
+    setEl('sh-water', avgWater==null?'Sin dato':avgWater.toFixed(1));
     setEl('sh-kcal-deficit',daysLogged);
     setEl('sh-kcal-sub','días registrados');
     setEl('sh-walk',walkDays);
@@ -6977,8 +6998,10 @@ function renderStreakWidget(){
 
 // ─── UTILS ───
 function avg(arr,key){
-  var vals=arr.map(function(a){return a[key]||0;}).filter(function(v){return v>0;});
-  return vals.length?vals.reduce(function(a,b){return a+b;},0)/vals.length:0;
+  // FC21-F04: average only over recorded numeric values; absent entries are excluded, not
+  // treated as 0. Returns null when there is nothing recorded (callers show "sin dato").
+  var vals=arr.map(function(a){return _wnum(a[key]);}).filter(function(v){return v!=null;});
+  return vals.length?vals.reduce(function(a,b){return a+b;},0)/vals.length:null;
 }
 function setEl(id,val){ var el=document.getElementById(id); if(el)el.textContent=val; }
 function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerHTML=html; }

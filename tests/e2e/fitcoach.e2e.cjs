@@ -1254,6 +1254,40 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 32: FC21-F04 — absence is never turned into a fact in the check-in. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // (A) wizard finished with NOTHING touched → sleep/water/oj absent (null), no dehydration alert
+      window.wizData = { date: new Date().toISOString(), dateKey: '2026-12-29-f04a' };
+      window.wizTouched = {}; window.wizStepperVals = {}; window.wizStep_current = 0;
+      await window.wizFinish();
+      const a = window.load('daylog_2026-12-29-f04a', {});
+      const noDehydrationAlert = !(a.habit_flags || []).some(f => /deshidrat|poca agua|hidrat/i.test(f));
+      const sleepAbsent = !('sleep_score' in a) || a.sleep_score == null;
+      const waterAbsent = !('water_glasses' in a) || a.water_glasses == null;
+
+      // (B) the user explicitly dialed water to 0 → that is a real answer (0, not null/absent)
+      window.wizData = { date: new Date().toISOString(), dateKey: '2026-12-29-f04b' };
+      window.wizTouched = { water_glasses: true }; window.wizStepperVals = { water_glasses: 0 };
+      window.wizStep_current = 'DR';
+      await window.wizFinish();
+      const bb = window.load('daylog_2026-12-29-f04b', {});
+      const explicitZero = bb.water_glasses === 0;
+      return { noDehydrationAlert, sleepAbsent, waterAbsent, explicitZero, flagsA: a.habit_flags || [] };
+    });
+    check('F04: an untouched check-in records sleep as absent (null), not the default', r.sleepAbsent);
+    check('F04: an untouched check-in records water as absent (null), not 0 or 2', r.waterAbsent);
+    check('F04: absence raises NO dehydration/low-water alert', r.noDehydrationAlert);
+    check('F04: an explicit 0 the user dialed in is kept as 0 (distinct from absent/null)', r.explicitZero);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
