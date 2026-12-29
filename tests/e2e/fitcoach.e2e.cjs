@@ -1642,6 +1642,38 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 43: FC21-UPD/NOTIF — the new Updates (GitHub updater) + Notifications UI render
+  //    without error on web (non-native), and the manual-install note is shown instead of a crash. ──
+  {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      out.fnsExist = ['renderUpdateSettings', 'saveUpdaterToken', 'clearUpdaterTokenUI', 'renderNotifSettings', 'toggleNotifMaster', 'toggleNotifCat', 'onNotifTimeChange', 'sendTestNotification'].every(f => typeof window[f] === 'function');
+      out.native = window._isNativePlatform ? window._isNativePlatform() : null;
+      let updThrew = false;
+      try { window.renderUpdateSettings(); } catch (e) { updThrew = true; }
+      out.updThrew = updThrew;
+      out.updatesHtml = (document.getElementById('updates-area') || {}).innerHTML || '';
+      out.versionText = (document.getElementById('app-version') || {}).textContent || '';
+      let notifThrew = false;
+      try { await window.renderNotifSettings(); } catch (e) { notifThrew = true; }
+      out.notifThrew = notifThrew;
+      out.notifHtml = (document.getElementById('notif-area') || {}).innerHTML || '';
+      return out;
+    });
+    check('FC21-UPD: new updater/notification UI functions are all defined', r.fnsExist);
+    check('FC21-UPD: a web build correctly reports non-native platform', r.native === false);
+    check('FC21-UPD: updates area renders without throwing', !r.updThrew);
+    check('FC21-UPD: web shows the manual-install note (no updater button off-Android)', /manualmente/i.test(r.updatesHtml) && !/Buscar actualizaciones/i.test(r.updatesHtml));
+    check('FC21-UPD: installed version 2.1.1 is shown', r.versionText === '2.1.1');
+    check('FC21-NOTIF: notifications render without throwing on web', !r.notifThrew);
+    check('FC21-NOTIF: web fallback offers the activation toggle (not a dead "unsupported" line)', /Activar notificaciones/i.test(r.notifHtml));
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

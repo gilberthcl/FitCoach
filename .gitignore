@@ -20,10 +20,16 @@ android/local.properties
 *.apk
 *.aab
 
-# Signing material & secrets — NEVER commit (owner-held key, see ADR-0001)
+# Signing material & secrets — NEVER commit (owner-held PRODUCTION key, see ADR-0001)
 *.jks
 *.keystore
 keystore.properties
+# EXCEPTION — fitcoach-update-signing.keystore is a DEBUG-grade key (standard Android
+# debug creds: storepass/keypass "android", alias "androiddebugkey"). It is committed on
+# purpose so every build keeps ONE stable signature, letting the in-app GitHub updater
+# install new versions over the top with no uninstall. It is NOT the ADR-0001 production
+# key and signs only this personal, private-repo build. See docs/RELEASE_SIGNING.md.
+!android/app/fitcoach-update-signing.keystore
 .env
 .env.*
 !.env.example

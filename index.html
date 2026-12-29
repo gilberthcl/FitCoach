@@ -3526,6 +3526,7 @@ function renderProfile(){
   if(typeof renderTrainingSettings==='function') renderTrainingSettings();
   renderProfileWorkoutDays();
   if(typeof renderNotifSettings==='function') renderNotifSettings();
+  if(typeof renderUpdateSettings==='function') renderUpdateSettings();
 }
 
 async function testApiKey(){
@@ -7266,7 +7267,7 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
     <div class="section">
       <div class="section-head"><h2>Actualizaciones</h2></div>
       <div class="detail-row"><span class="secondary">Versión instalada</span><span class="caption" id="app-version">—</span></div>
-      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Las actualizaciones se instalan manualmente (APK). No se consulta ningún repositorio.</p>
+      <div id="updates-area" class="caption"></div>
     </div>
 
     <div class="section">
@@ -7530,31 +7531,96 @@ function setNavIcons(){
 }
 function icon(name, size){ size=size||24; return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+(OB_ICONS[name]||'')+'</svg>'; }
 
-function renderNotifSettings(){
+// ─── Platform helpers ───
+function _isNativePlatform(){ try{ return !!(window.Capacitor && (Capacitor.isNativePlatform?Capacitor.isNativePlatform():(Capacitor.platform&&Capacitor.platform!=='web'))); }catch(e){ return false; } }
+function _localNotif(){ try{ return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.LocalNotifications) || null; }catch(e){ return null; } }
+
+// ─── Notifications ─── native (Capacitor Local Notifications) with a web fallback.
+// All reminder copy is deliberately neutral: it never pushes rapid weight loss, meal
+// skipping, compensatory exercise, or any deadline — it only invites the user to open the app.
+var FC_NOTIF_IDS = { workout:1001, weighin:1002, streak:1003, test:1009 };
+function _notifTime(){ var n=(profile&&profile.notif)||{}; return (typeof n.time==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(n.time)) ? n.time : '08:00'; }
+
+// Schedule (or, when disabled, cancel) the local reminders from the user's saved preferences.
+async function _scheduleNativeReminders(){
+  var LN=_localNotif(); if(!LN) return;
+  var n=(profile&&profile.notif)||{};
+  var t=_notifTime().split(':'); var hh=parseInt(t[0],10), mm=parseInt(t[1],10);
+  try{ await LN.cancel({ notifications:[{id:FC_NOTIF_IDS.workout},{id:FC_NOTIF_IDS.weighin},{id:FC_NOTIF_IDS.streak}] }); }catch(e){}
+  if(!n.enabled) return;
+  var list=[];
+  if(n.workout!==false) list.push({ id:FC_NOTIF_IDS.workout, title:'FitCoach', body:'Abre la app para ver tu plan de hoy.', schedule:{ on:{ hour:hh, minute:mm }, allowWhileIdle:true } });
+  if(n.weighin!==false) list.push({ id:FC_NOTIF_IDS.weighin, title:'FitCoach', body:'Buen momento para registrar tu peso del mes.', schedule:{ on:{ day:1, hour:9, minute:0 }, allowWhileIdle:true } });
+  if(n.streak!==false) list.push({ id:FC_NOTIF_IDS.streak, title:'FitCoach', body:'Revisa tu progreso de la semana.', schedule:{ on:{ weekday:1, hour:18, minute:0 }, allowWhileIdle:true } });
+  if(list.length){ try{ await LN.schedule({ notifications:list }); }catch(e){} }
+}
+
+async function renderNotifSettings(){
   var el = document.getElementById('notif-area'); if(!el) return;
+  if(_isNativePlatform() && _localNotif()){ return _renderNativeNotif(el); }
   if(!('Notification' in window) || !('serviceWorker' in navigator)){
-    el.innerHTML = '<div style="line-height:1.5">Tu navegador no soporta notificaciones.</div>'; return;
+    el.innerHTML = '<div style="line-height:1.5">Las notificaciones no est\u00e1n disponibles en esta plataforma.</div>'; return;
   }
+  _renderWebNotif(el);
+}
+function _notifRow(sel,title,desc,onclick){
+  return '<button class="ob-opt'+(sel?' sel':'')+'" style="margin-bottom:8px" onclick="'+onclick+'">'
+    +'<span class="ob-opt-tx"><span class="ob-opt-tt">'+title+'</span><span class="ob-opt-ds">'+desc+'</span></span>'
+    +'<span class="ob-opt-check">'+icon('check',20)+'</span></button>';
+}
+async function _renderNativeNotif(el){
+  var LN=_localNotif();
+  var perm='prompt'; try{ perm=(await LN.checkPermissions()).display; }catch(e){}
+  var n = (profile && profile.notif) || {};
+  var enabled = !!n.enabled && perm==='granted';
+  var h = _notifRow(enabled,'Activar recordatorios', perm==='denied'?'Permiso bloqueado en Ajustes de Android':'Avisos locales discretos, sin servidor', 'toggleNotifMaster()');
+  if(enabled){
+    h += '<div class="detail-row" style="margin:8px 0"><span class="secondary">Hora del recordatorio diario</span>'
+       + '<input id="notif-time" type="time" class="input" style="width:auto;max-width:130px" value="'+_notifTime()+'" onchange="onNotifTimeChange(this.value)"></div>';
+    h += _notifRow(n.workout!==false,'Plan de hoy','Recordatorio diario a la hora elegida',"toggleNotifCat('workout')");
+    h += _notifRow(n.weighin!==false,'Pesaje mensual','El d\u00eda 1 de cada mes',"toggleNotifCat('weighin')");
+    h += _notifRow(n.streak!==false,'Resumen semanal','Un aviso los domingos',"toggleNotifCat('streak')");
+    h += '<button class="btn btn-ghost btn-sm" style="width:100%;margin-top:6px" onclick="sendTestNotification()">Enviar notificaci\u00f3n de prueba</button>';
+  }
+  el.innerHTML = h;
+}
+function _renderWebNotif(el){
   var n = (profile && profile.notif) || {};
   var perm = Notification.permission;
   var enabled = !!n.enabled && perm === 'granted';
-  function row(sel,title,desc,onclick){
-    return '<button class="ob-opt'+(sel?' sel':'')+'" style="margin-bottom:8px" onclick="'+onclick+'">'
-      +'<span class="ob-opt-tx"><span class="ob-opt-tt">'+title+'</span><span class="ob-opt-ds">'+desc+'</span></span>'
-      +'<span class="ob-opt-check">'+icon('check',20)+'</span></button>';
-  }
-  var h = row(enabled,'Activar notificaciones', perm==='denied'?'Permiso bloqueado en el navegador':'Recordatorios discretos, m\u00e1ximo 1 al d\u00eda', 'toggleNotifMaster()');
+  var h = _notifRow(enabled,'Activar notificaciones', perm==='denied'?'Permiso bloqueado en el navegador':'Recordatorios discretos, m\u00e1ximo 1 al d\u00eda', 'toggleNotifMaster()');
   if(enabled){
-    h += row(n.workout!==false,'D\u00edas de entrenamiento','Aviso en tus d\u00edas programados',"toggleNotifCat('workout')");
-    h += row(n.weighin!==false,'Pesaje mensual','Cuando toca registrar tu peso',"toggleNotifCat('weighin')");
-    h += row(n.streak!==false,'Racha y motivaci\u00f3n','Para no perder tu racha',"toggleNotifCat('streak')");
+    h += _notifRow(n.workout!==false,'D\u00edas de entrenamiento','Aviso en tus d\u00edas programados',"toggleNotifCat('workout')");
+    h += _notifRow(n.weighin!==false,'Pesaje mensual','Cuando toca registrar tu peso',"toggleNotifCat('weighin')");
+    h += _notifRow(n.streak!==false,'Racha y motivaci\u00f3n','Para no perder tu racha',"toggleNotifCat('streak')");
     h += '<button class="btn btn-ghost btn-sm" style="width:100%;margin-top:6px" onclick="sendTestNotification()">Enviar notificaci\u00f3n de prueba</button>';
   }
-  h += '<div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5">En Android, los avisos con la app cerrada dependen del navegador y pueden no ser exactos.</div>';
+  h += '<div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5">En el navegador, los avisos con la app cerrada dependen del sistema y pueden no ser exactos.</div>';
   el.innerHTML = h;
 }
-function toggleNotifMaster(){
+async function toggleNotifMaster(){
   if(!profile.notif) profile.notif = {};
+  if(_isNativePlatform() && _localNotif()){
+    var LN=_localNotif();
+    if(!profile.notif.enabled){
+      var res; try{ res=await LN.requestPermissions(); }catch(e){ res={display:'denied'}; }
+      if(!res || res.display!=='granted'){ if(typeof showToast==='function') showToast('Permiso de notificaciones denegado'); renderNotifSettings(); return; }
+      profile.notif.enabled = true;
+      if(profile.notif.workout===undefined) profile.notif.workout = true;
+      if(profile.notif.weighin===undefined) profile.notif.weighin = true;
+      if(profile.notif.streak===undefined) profile.notif.streak = true;
+      store('profile', profile);
+      await _scheduleNativeReminders();
+      if(typeof showToast==='function') showToast('Recordatorios activados');
+    } else {
+      profile.notif.enabled = false; store('profile', profile);
+      await _scheduleNativeReminders();   // cancels all
+      if(typeof showToast==='function') showToast('Recordatorios desactivados');
+    }
+    renderNotifSettings();
+    return;
+  }
+  // Web fallback
   if(!profile.notif.enabled){
     Notification.requestPermission().then(function(p){
       if(p !== 'granted'){ if(typeof showToast==='function') showToast('Permiso de notificaciones denegado'); renderNotifSettings(); return; }
@@ -7573,13 +7639,31 @@ function toggleNotifMaster(){
     renderNotifSettings();
   }
 }
-function toggleNotifCat(cat){
+async function toggleNotifCat(cat){
   if(!profile.notif) profile.notif = {};
   profile.notif[cat] = (profile.notif[cat] === false);
   store('profile', profile);
+  if(_isNativePlatform() && _localNotif()){ await _scheduleNativeReminders(); }
   renderNotifSettings();
 }
-function sendTestNotification(){
+async function onNotifTimeChange(v){
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v||'')) return;
+  if(!profile.notif) profile.notif = {};
+  profile.notif.time = v; store('profile', profile);
+  if(_isNativePlatform() && _localNotif()){ await _scheduleNativeReminders(); }
+  if(typeof showToast==='function') showToast('Hora actualizada');
+}
+async function sendTestNotification(){
+  if(_isNativePlatform() && _localNotif()){
+    var LN=_localNotif();
+    try{
+      var perm=(await LN.checkPermissions()).display;
+      if(perm!=='granted'){ var r=await LN.requestPermissions(); if(!r || r.display!=='granted'){ if(typeof showToast==='function') showToast('Permiso denegado'); return; } }
+      await LN.schedule({ notifications:[{ id:FC_NOTIF_IDS.test, title:'FitCoach', body:'Notificaci\u00f3n de prueba \u2014 funciona.', schedule:{ at:new Date(Date.now()+3000) } }] });
+      if(typeof showToast==='function') showToast('Notificaci\u00f3n programada (3 s)');
+    }catch(e){ if(typeof showToast==='function') showToast('No se pudo enviar'); }
+    return;
+  }
   if(!('Notification' in window)){ if(typeof showToast==='function') showToast('No soportado'); return; }
   function fire(){
     navigator.serviceWorker.ready.then(function(reg){
@@ -7590,6 +7674,41 @@ function sendTestNotification(){
   }
   if(Notification.permission === 'granted'){ fire(); }
   else { Notification.requestPermission().then(function(p){ if(p==='granted') fire(); else if(typeof showToast==='function') showToast('Permiso denegado'); }); }
+}
+
+// ─── Updates (Android): GitHub updater UI + encrypted private-repo token ───
+function renderUpdateSettings(){
+  var el = document.getElementById('updates-area'); if(!el) return;
+  var verEl=document.getElementById('app-version'); if(verEl) verEl.textContent = APP_VERSION;
+  if(!_isNativePlatform()){
+    el.innerHTML = '<p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Las actualizaciones se instalan manualmente (APK). La b\u00fasqueda de actualizaciones en GitHub est\u00e1 disponible en la app de Android.</p>';
+    return;
+  }
+  var hasTok=false; try{ hasTok=!!(_fc2Ready() && fc2.lib.aiKeys.hasUpdaterToken && fc2.lib.aiKeys.hasUpdaterToken(fc2.repo)); }catch(e){}
+  var h='<p class="caption" style="color:var(--text-muted);font-size:11px;margin:8px 0 10px">Busca e instala nuevas versiones desde tu repositorio privado de GitHub. Cada descarga se verifica por huella (SHA-256) y firma antes de instalar.</p>';
+  if(hasTok){
+    h += '<div class="detail-row"><span class="secondary">Acceso a GitHub</span><span class="caption" style="color:var(--accent-secondary)">Token configurado \u2713</span></div>';
+    h += '<button class="btn btn-primary btn-block" style="margin-top:8px" onclick="checkForUpdate()">Buscar actualizaciones</button>';
+    h += '<button class="btn btn-ghost btn-sm" style="width:100%;margin-top:6px" onclick="clearUpdaterTokenUI()">Quitar token</button>';
+  } else {
+    h += '<label class="caption" style="display:block;margin-bottom:4px">Token de acceso (solo lectura) de GitHub</label>';
+    h += '<input id="updater-token-input" type="password" class="input" placeholder="github_pat_..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">';
+    h += '<button class="btn btn-primary btn-block" style="margin-top:8px" onclick="saveUpdaterToken()">Guardar token y activar</button>';
+    h += '<p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Se guarda cifrado en tu dispositivo y solo se env\u00eda a GitHub. Necesario porque tu repositorio es privado.</p>';
+  }
+  el.innerHTML = h;
+}
+async function saveUpdaterToken(){
+  if(!_fc2Ready() || fc2.recovery){ if(typeof showToast==='function') showToast('Almacenamiento no disponible'); return; }
+  var inp=document.getElementById('updater-token-input'); var tok=inp?inp.value.trim():'';
+  if(!tok){ if(typeof showToast==='function') showToast('Ingresa el token'); return; }
+  try{ await fc2.lib.aiKeys.setUpdaterToken(fc2.repo, tok); if(inp) inp.value=''; if(typeof showToast==='function') showToast('Token guardado'); renderUpdateSettings(); }
+  catch(e){ if(typeof showToast==='function') showToast('No se pudo guardar el token'); }
+}
+async function clearUpdaterTokenUI(){
+  if(!_fc2Ready()){ if(typeof showToast==='function') showToast('Almacenamiento no disponible'); return; }
+  try{ await fc2.lib.aiKeys.clearUpdaterToken(fc2.repo); if(typeof showToast==='function') showToast('Token eliminado'); renderUpdateSettings(); }
+  catch(e){ if(typeof showToast==='function') showToast('No se pudo eliminar'); }
 }
 
 
@@ -7811,7 +7930,7 @@ function obClearData(){
 </script>
 <script>
 // ─── APP VERSION + AUTO-UPDATE ───
-var APP_VERSION = '2.1.0';
+var APP_VERSION = '2.1.1';
 (function(){ var el = document.getElementById('app-version'); if(el) el.textContent = APP_VERSION; })();
 
 var swRegistration = null;
