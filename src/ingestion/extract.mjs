@@ -100,10 +100,14 @@ export function buildExtractionRequest({ documentType = 'unknown', files = [], i
       `Tipo de documento declarado: ${documentType}. ` +
       `Transcribe SOLO lo legible, con su ubicacion (pagina) y unidad original; no completes faltantes; ` +
       `no confundas grafico, rango, meta y medicion. Cada observacion debe incluir una cita textual (source.quote) del documento. ` +
+      `Manten cada cita breve (maximo ~120 caracteres, solo el fragmento con el dato) para no exceder el limite de salida. ` +
       (instructions ? instructions + ' ' : '') +
       `Devuelve SOLO un objeto JSON con esta forma (sin texto adicional):\n${EXTRACTION_SCHEMA_HINT}`,
   });
-  return { system: buildSystem('extraction'), messages: [{ role: 'user', content }], max_tokens: 4096 };
+  // FC21-DOC1: a dense BIA/lab report can produce many observations; 4096 output tokens could
+  // truncate the JSON mid-array (→ parse failure). Give enough headroom, and parseModelJson now
+  // also salvages a truncated response rather than discarding every extracted value.
+  return { system: buildSystem('extraction'), messages: [{ role: 'user', content }], max_tokens: 8192 };
 }
 
 const OBS_SPEC = {

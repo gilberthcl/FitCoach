@@ -147,6 +147,43 @@ test('parseModelJson strips fences and junk', () => {
   assert.throws(() => parseModelJson('no json here'));
 });
 
+test('FC21-DOC1: parseModelJson salvages a TRUNCATED response (model hit max_tokens mid-array)', () => {
+  // A dense extraction response cut off mid-way through the third observation object. Strict
+  // JSON.parse fails ("Expected ',' or ']' ..."); the repair must keep the COMPLETE objects and
+  // close the structure — never fabricating values, only dropping the incomplete tail.
+  const truncated =
+    '{"documentType":"bia","observations":[' +
+    '{"rawLabel":"Peso","originalValue":82.4,"source":{"quote":"Peso 82.4 kg"}},' +
+    '{"rawLabel":"Masa grasa","originalValue":19.1,"source":{"quote":"Grasa 19.1 kg"}},' +
+    '{"rawLabel":"Musculo esq","originalValue":34.';   // <- truncated here
+  const obj = parseModelJson(truncated);                 // must not throw
+  assert.equal(obj.documentType, 'bia');
+  assert.ok(Array.isArray(obj.observations) && obj.observations.length >= 2);
+  // the two fully-complete observations are preserved, intact and unaltered
+  assert.equal(obj.observations[0].rawLabel, 'Peso');
+  assert.equal(obj.observations[0].source.quote, 'Peso 82.4 kg');
+  assert.equal(obj.observations[1].originalValue, 19.1);
+  assert.equal(obj.observations[1].source.quote, 'Grasa 19.1 kg');
+});
+
+test('FC21-DOC1: parseModelJson salvages truncation INSIDE a string value', () => {
+  const truncated =
+    '{"documentType":"lab","observations":[' +
+    '{"rawLabel":"HDL","originalValue":55,"source":{"quote":"HDL 55 mg/dL"}},' +
+    '{"rawLabel":"LDL","originalValue":130,"source":{"quote":"LDL 130 mg/dL cita larga que se corto a la mit';
+  const obj = parseModelJson(truncated);                 // must not throw
+  assert.ok(obj.observations.length >= 1);
+  assert.equal(obj.observations[0].rawLabel, 'HDL');     // the complete object survives intact
+  assert.equal(obj.observations[0].source.quote, 'HDL 55 mg/dL');
+});
+
+test('FC21-DOC1: a valid (untruncated) response is unaffected by the repair path', () => {
+  const good = '{"documentType":"bia","observations":[{"rawLabel":"Peso","originalValue":80,"source":{"quote":"80 kg"}}]}';
+  const obj = parseModelJson(good);
+  assert.equal(obj.observations.length, 1);
+  assert.equal(obj.observations[0].originalValue, 80);
+});
+
 test('sanitizeText removes markup (XSS defense)', () => {
   assert.equal(sanitizeText('<img src=x onerror=alert(1)>hola'), 'hola');
   assert.equal(sanitizeText('<b>x</b>'), 'x');

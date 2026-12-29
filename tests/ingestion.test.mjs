@@ -49,6 +49,24 @@ test('parseExtraction throws on non-JSON', () => {
   assert.throws(() => parseExtraction('I could not read the document.'));
 });
 
+test('FC21-DOC1: parseExtraction salvages a TRUNCATED model response (hit max_tokens mid-array)', () => {
+  // Reproduces the field failure: a dense BIA report produced so many observations that the
+  // JSON was cut off mid-way through the last object. Before the fix this threw
+  // "Expected ',' or ']' ..." and the ENTIRE extraction was lost. Now the complete, quote-backed
+  // observations survive and only the incomplete tail is dropped — no value is invented.
+  const truncated =
+    '{"documentType":"bia","observations":[' +
+    '{"rawLabel":"Peso","originalValue":82.4,"valueType":"number","originalUnit":"kg","source":{"page":1,"quote":"Peso 82.4 kg"},"confidence":"high"},' +
+    '{"rawLabel":"Masa grasa","originalValue":19.1,"valueType":"number","originalUnit":"kg","source":{"page":1,"quote":"Grasa 19.1 kg"},"confidence":"high"},' +
+    '{"rawLabel":"Musculo esqueletico","originalValue":34.';   // <- truncated, no closing / no quote
+  const ex = parseExtraction(truncated);
+  assert.equal(ex.observations.length, 2);                 // the two complete, quote-backed values
+  assert.equal(ex.observations[0].rawLabel, 'Peso');
+  assert.equal(ex.observations[0].originalValue, 82.4);
+  assert.equal(ex.observations[1].rawLabel, 'Masa grasa');
+  assert.equal(ex.observations[1].originalValue, 19.1);
+});
+
 test('parseExtraction sanitizes XSS and never executes injection text', () => {
   const resp = JSON.stringify({
     observations: [{
