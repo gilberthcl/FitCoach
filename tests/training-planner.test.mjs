@@ -211,3 +211,77 @@ test('strict policy: floor-only AI plan validates; a pending strength exercise d
   const openReq = makeRequest({ mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29', policy: { allowPendingContent: true } });
   assert.equal(validateAiPlan(strengthPlan, openReq).valid, true);
 });
+
+// ── FC21-H03: AI schema is closed; mode + time budget enforced in validation ──
+test('H03: a nested settings object on a block is rejected (no smuggling)', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29', policy: { allowPendingContent: true } });
+  const plan = { type: PlanType.TRAINING, note: 'x', blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'pushup', sets: 3, reps: 10, restSec: 60, settings: { deadline: '2027-01-01', kcal: 500 } },
+    { phase: Phase.WORK, exerciseId: 'walk_easy', durationSec: 600 },
+    { phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: 120 },
+  ] };
+  const v = validateAiPlan(plan, req);
+  assert.equal(v.valid, false);
+  assert.ok(v.errors.some(e => /unexpected block field: settings/.test(e)));
+});
+
+test('H03: a huge timed block with no type cannot slip under the time budget', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 5, dateLocal: '2026-12-29', policy: { allowPendingContent: true } });
+  const plan = { type: PlanType.TRAINING, note: 'x', blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'walk_easy', durationSec: 3600 },   // 60 min, no `type`
+    { phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: 120 },
+  ] };
+  const v = validateAiPlan(plan, req);
+  assert.equal(v.valid, false);
+  assert.ok(v.errors.some(e => /exceeds budget/.test(e)));
+});
+
+test('H03: gym mode rejects a bodyweight (calisthenics) strength movement', () => {
+  const req = makeRequest({ mode: Mode.GYM, instances: [], timeBudgetMin: 40, dateLocal: '2026-12-29', policy: { allowPendingContent: true } });
+  const plan = { type: PlanType.TRAINING, note: 'x', blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'bw_squat', sets: 3, reps: 10, restSec: 60 },  // calisthenics in gym
+    { phase: Phase.WORK, exerciseId: 'walk_easy', durationSec: 600 },
+    { phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: 120 },
+  ] };
+  const v = validateAiPlan(plan, req);
+  assert.equal(v.valid, false);
+  assert.ok(v.errors.some(e => /not allowed in gym mode/.test(e)));
+});
+
+// ── FC21-C02: restrictions are binding; rest/blocked instead of an unsafe session ──
+test('C02: a restriction excluding both floor movements yields rest, never forced cardio', () => {
+  const req = makeRequest({
+    mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29',
+    confirmedRestrictions: [{ excludeExerciseIds: ['march_in_place', 'walk_easy'] }],
+    policy: { allowPendingContent: true },
+  });
+  const out = planSession(req, null);
+  assert.equal(out.plan.type, PlanType.REST);
+  assert.equal((out.plan.blocks || []).length, 0);
+});
+
+test('C02: an AI plan using an excluded movement is rejected; the local fallback is validated', () => {
+  const req = makeRequest({
+    mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29',
+    confirmedRestrictions: [{ excludeExerciseIds: ['march_in_place', 'walk_easy'] }],
+    policy: { allowPendingContent: true },
+  });
+  const aiPlan = { type: PlanType.TRAINING, note: 'x', blocks: [
+    { phase: Phase.WORK, exerciseId: 'march_in_place', durationSec: 600 },  // excluded
+  ] };
+  const out = planSession(req, aiPlan);
+  // AI rejected; local fallback cannot satisfy §14 safely → explicit rest, never an
+  // invalid training plan and never the excluded movement.
+  assert.equal(out.plan.type, PlanType.REST);
+  assert.equal((out.plan.blocks || []).length, 0);
+  assert.equal(out.provenance, 'local');
+});
+
+test('C02: restDay request returns a rest plan with no blocks', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, instances: [], timeBudgetMin: 30, dateLocal: '2026-12-29', restDay: true, policy: { allowPendingContent: true } });
+  const out = planSession(req, null);
+  assert.equal(out.plan.type, PlanType.REST);
+});

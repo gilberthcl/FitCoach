@@ -64,7 +64,13 @@ export function estimatePlanMinutes(plan) {
   if (!plan || !Array.isArray(plan.blocks)) return 0;
   let sec = 0;
   for (const b of plan.blocks) {
-    if (b.type === MovementType.CARDIO || b.type === MovementType.TIMED || b.type === MovementType.ISOMETRIC) {
+    // FC21-H03: trust the CATALOG's movement type, not a (possibly omitted/forged) b.type.
+    // Otherwise a timed/cardio block with no `type` is mis-counted as ~0 min and a huge
+    // durationSec slips under the time-budget check.
+    const ex = getExercise(b.exerciseId);
+    const mt = ex ? ex.movementType : b.type;
+    const timed = (mt === MovementType.CARDIO || mt === MovementType.TIMED || mt === MovementType.ISOMETRIC) || (b.durationSec != null && b.sets == null);
+    if (timed) {
       sec += (b.durationSec || 0) + (b.restSec || 0);
     } else {
       const sets = b.sets || 0, reps = (typeof b.reps === 'number' ? b.reps : (b.reps?.max || 10));

@@ -22,7 +22,11 @@ import {
 const FORBIDDEN = ['kcal', 'kcalBurn', 'caloriesBurned', 'calories', 'compensate', 'compensation', 'deficit', 'burnTarget', 'targetDate', 'deadline'];
 const SETS = [1, 6], REPS = [1, 30], DUR = [10, 3600], REST = [0, 600], MAX_BLOCKS = 12, MAX_SAME = 3;
 const ALLOWED_PLAN_KEYS = new Set(['type', 'blocks', 'note', 'mode', 'locationId']);
-const ALLOWED_BLOCK_KEYS = new Set(['phase', 'exerciseId', 'instanceId', 'type', 'sets', 'reps', 'durationSec', 'restSec', 'settings', 'note']);
+// FC21-H03: `settings` is deliberately NOT accepted from a plan proposal. Machine
+// setup (seat height, resistance, etc.) is derived from the owner-confirmed instance,
+// never from model/free-form input — closing the nested-object smuggling path
+// (e.g. settings.deadline / settings.kcal).
+const ALLOWED_BLOCK_KEYS = new Set(['phase', 'exerciseId', 'instanceId', 'type', 'sets', 'reps', 'durationSec', 'restSec', 'note']);
 
 // ───────────────────────── eligibility helpers ─────────────────────────
 
@@ -67,14 +71,24 @@ export function eligiblePools(req) {
 // ───────────────────────── deterministic local plan ─────────────────────────
 
 export function generateLocal(req) {
-  if (req.restDay) return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: 'El descanso es válido y parte del progreso.' });
+  const okRestriction = restrictionFilter(req.confirmedRestrictions);
+  const restNote = (note) => makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note });
+
+  if (req.restDay) return restNote('El descanso es válido y parte del progreso.');
 
   const { strength, cardio } = eligiblePools(req);
-  // Floor cardio (march/walk) needs no equipment, so a cardio block is always
-  // reachable; prefer an eligible cardio machine when present.
-  const cardioPick = pickCardio(cardio, req);
-  if (!cardioPick && !strength.length) {
-    return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: 'No hay equipo confirmado que coincida con este modo. Hoy un descanso o una caminata suave es suficiente.' });
+  // Floor movements (march/walk) need no equipment, but a confirmed restriction can
+  // still exclude them — never program an excluded movement (FC21-C02). Pick the first
+  // ALLOWED floor id for each role; null means that phase is omitted / unavailable.
+  const allowedFloor = (id) => { const ex = getExercise(id); return ex && okRestriction(ex) ? id : null; };
+  const warmupId = allowedFloor('march_in_place') || allowedFloor('walk_easy');
+  const cooldownId = allowedFloor('walk_easy') || allowedFloor('march_in_place');
+  const cardioPick = pickCardio(cardio, req, okRestriction);
+
+  // §14 cannot be met safely (no eligible cardio and every floor movement excluded):
+  // return rest/blocked — never a fake training session without its cardio block.
+  if (!cardioPick) {
+    return restNote('No hay una opción de cardio compatible con tus restricciones y equipo hoy. Un descanso o, si te lo han autorizado, una caminata suave es suficiente.');
   }
 
   const budget = req.timeBudgetMin;
@@ -86,8 +100,8 @@ export function generateLocal(req) {
   const lastReps = (req.history.at?.(-1)?.perExercise) || {};
 
   const blocks = [];
-  // Warmup: low-risk explicit exception (march/walk), not the mandatory cardio block.
-  blocks.push(makeBlock({ phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: warmupMin * 60 }));
+  // Warmup: low-risk floor movement, only if an allowed one exists (not the mandatory cardio block).
+  if (warmupId) blocks.push(makeBlock({ phase: Phase.WARMUP, exerciseId: warmupId, durationSec: warmupMin * 60 }));
 
   // Strength work: one per pattern, skip just-trained patterns (recovery), bounded reps.
   const usedPattern = new Set();
@@ -107,18 +121,22 @@ export function generateLocal(req) {
   // Mandatory cardio work block (§14) — reserved inside the budget, never appended after.
   blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: cardioPick.exercise.exerciseId, instanceId: cardioPick.instanceId, durationSec: cardioMin * 60 }));
 
-  // Cooldown: mobility (plank if available else easy walk), low intensity.
-  blocks.push(makeBlock({ phase: Phase.COOLDOWN, exerciseId: 'walk_easy', durationSec: cooldownMin * 60 }));
+  // Cooldown: low-intensity floor movement, only if an allowed one exists.
+  if (cooldownId) blocks.push(makeBlock({ phase: Phase.COOLDOWN, exerciseId: cooldownId, durationSec: cooldownMin * 60 }));
 
   const note = 'Progresión moderada; detente si hay dolor o fatiga inusual. El bloque de cardio es parte del plan, no una cuota.';
   return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.TRAINING, blocks, requestHash: requestFingerprint(req), note });
 }
 
-function pickCardio(cardioPool, req) {
+function pickCardio(cardioPool, req, okRestriction) {
+  const ok = okRestriction || restrictionFilter(req.confirmedRestrictions);
   if (!cardioPool.length) {
-    // floor cardio is always allowed regardless of equipment
-    const floor = getExercise('march_in_place');
-    return { exercise: floor, instanceId: null };
+    // Floor cardio is always equipment-free, but honor restrictions (FC21-C02):
+    // return null if every floor cardio movement is excluded.
+    const march = getExercise('march_in_place'), walk = getExercise('walk_easy');
+    if (march && ok(march)) return { exercise: march, instanceId: null };
+    if (walk && ok(walk)) return { exercise: walk, instanceId: null };
+    return null;
   }
   // Prefer a machine cardio (has an instance) in gym/mixed; else first eligible.
   const machine = cardioPool.find(x => x.instanceId);
@@ -192,6 +210,11 @@ function semanticErrors(plan, req) {
     if (ex.supervisionRequired && !req.policy.allowSupervised) errors.push(`${where} requires supervision: ${ex.exerciseId}`);
     if (!isFloorExercise(ex.exerciseId) && ex.contentStatus === 'pending' && !req.policy.allowPendingContent) errors.push(`${where} content not ready: ${ex.exerciseId}`);
     if (ex.contentStatus === 'inactive') errors.push(`${where} content inactive: ${ex.exerciseId}`);
+    // FC21-H03: strength WORK must match the session mode (e.g. no bodyweight strength
+    // disguised as a gym session). Cardio and the floor warmup/cooldown are mode-agnostic.
+    if (b.phase === Phase.WORK && ex.movementType !== MovementType.CARDIO && !isFloorExercise(ex.exerciseId) && !modeStrengthFilter(req.mode)(ex)) {
+      errors.push(`${where} modality ${ex.modality} not allowed in ${req.mode} mode: ${ex.exerciseId}`);
+    }
 
     if (ex.movementType === MovementType.REPS) {
       if (!inRangeInt(b.sets, SETS)) errors.push(`${where} sets out of range`);
@@ -247,7 +270,8 @@ export function repairAiPlan(raw, req) {
   }
   if (!hasCardioWorkBlock(plan)) {
     const { cardio } = eligiblePools(req);
-    const pick = pickCardio(cardio, req);
+    const pick = pickCardio(cardio, req, okRestriction);
+    if (!pick) return { type: PlanType.TRAINING, blocks: [], note: plan.note };  // no safe cardio → caller falls back to local/rest
     plan.blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: pick.exercise.exerciseId, instanceId: pick.instanceId, durationSec: 600 }));
   }
   return plan;
@@ -273,15 +297,27 @@ export function planSession(req, aiRaw = null) {
       return { plan: p, provenance: Provenance.AI, repaired: true, errors: v.errors };
     }
   }
+  // Deterministic local plan — and FC21-C02/T10: it is itself validated. If even the
+  // local plan is not valid (e.g. restrictions leave no safe session), we return an
+  // explicit REST/blocked plan rather than ever handing back an invalid training plan.
   const local = generateLocal(req);
-  return { plan: local, provenance: Provenance.LOCAL, repaired: aiRaw != null, errors: aiRaw != null ? (validateAiPlan(aiRaw, req).errors) : [] };
+  const errors = aiRaw != null ? validateAiPlan(aiRaw, req).errors : [];
+  if (local.type === PlanType.TRAINING) {
+    const lv = validatePlan(local, req);
+    if (!lv.valid) {
+      const blocked = makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: 'No se pudo construir una sesión segura y compatible hoy. Descansa o haz una caminata suave si te lo han autorizado.' });
+      blocked.blocked = true;
+      return { plan: blocked, provenance: Provenance.LOCAL, repaired: aiRaw != null, blocked: true, errors: errors.concat(lv.errors) };
+    }
+  }
+  return { plan: local, provenance: Provenance.LOCAL, repaired: aiRaw != null, blocked: false, errors };
 }
 
 function coerce(raw, req, provenance, repaired) {
   const type = raw.type === PlanType.REST ? PlanType.REST : PlanType.TRAINING;
   const blocks = (raw.blocks || []).map(b => {
     const ex = getExercise(b.exerciseId);
-    return makeBlock({ phase: b.phase, exerciseId: b.exerciseId, instanceId: validInstance(b.instanceId, req), sets: b.sets ?? null, reps: b.reps ?? null, durationSec: b.durationSec ?? null, restSec: b.restSec ?? null, settings: b.settings || null });
+    return makeBlock({ phase: b.phase, exerciseId: b.exerciseId, instanceId: validInstance(b.instanceId, req), sets: b.sets ?? null, reps: b.reps ?? null, durationSec: b.durationSec ?? null, restSec: b.restSec ?? null });
   });
   const plan = makePlan({ mode: req.mode, locationId: req.locationId, provenance, type, blocks, requestHash: requestFingerprint(req), note: strText(raw.note) });
   plan.repaired = !!repaired;
