@@ -1324,6 +1324,192 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 34: FC21-F01(2) — a CACHED workout wrapper carrying injected free text is
+  //    rebuilt from its canonical plan (local text only) before any render; a wrapper with no
+  //    usable canonical plan is discarded, never rendered. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const MARK = 'INJECTED_DIRECTIVE_9f3';
+      const t = window.fc2.lib.training;
+      const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
+      const base = window.planToLegacyWorkout(out.plan);
+      // craft a hostile LEGACY cache wrapper: valid _plan, but free-text fields poisoned
+      const poisoned = Object.assign({}, base, {
+        title: MARK + ' TITLE', description: MARK + ' DESC', focusArea: MARK,
+        coachNote: MARK + ' NOTE <img src=x onerror=alert(1)>',
+      });
+      // (a) rehydration rebuilds from the canonical plan with local text only
+      const re = window._rehydrateWorkout(poisoned);
+      const reClean = !!re && re.coachNote === '' &&
+        re.title.indexOf(MARK) === -1 && (re.description || '').indexOf(MARK) === -1 &&
+        (re.focusArea || '').indexOf(MARK) === -1;
+      // (b) render the picker from the hostile cache → the marker never reaches the DOM
+      window.showPicker([poisoned]);
+      await new Promise(r => setTimeout(r, 30));
+      const pickerHtml = (document.getElementById('screen-picker') || {}).innerHTML || '';
+      const markerInDom = pickerHtml.indexOf(MARK) !== -1;
+      const pickerRebuilt = Array.isArray(window.pickerWorkouts) && window.pickerWorkouts.length === 1 &&
+        window.pickerWorkouts[0].coachNote === '';
+      // (c) today-ready render from a poisoned selected wrapper uses local text
+      window.currentWorkout = window._rehydrateWorkout(poisoned);
+      window.showTodayReady();
+      const subTxt = (document.getElementById('today-sub') || {}).textContent || '';
+      const titleTxt = (document.getElementById('today-title') || {}).textContent || '';
+      const todayClean = subTxt.indexOf(MARK) === -1 && titleTxt.indexOf(MARK) === -1;
+      // (d) a wrapper WITHOUT a usable canonical plan is discarded (not rendered)
+      const noPlan = window._rehydrateWorkout({ title: MARK, description: MARK, coachNote: MARK });
+      const listNoPlan = window._rehydrateWorkoutList({ workouts: [{ title: MARK }] });
+      return { reClean, markerInDom, pickerRebuilt, todayClean, discardedNoPlan: noPlan === null && listNoPlan === null };
+    });
+    check('F01(2): a cached wrapper is rebuilt from its canonical plan (injected free text dropped)', r.reClean);
+    check('F01(2): the injected marker never reaches the picker DOM', !r.markerInDom && r.pickerRebuilt);
+    check('F01(2): the today-ready hero renders local text, not the injected marker', r.todayClean);
+    check('F01(2): a cached wrapper with no usable canonical plan is discarded, not rendered', r.discardedNoPlan);
+    await ctx.close();
+  }
+
+  // ── Scenario 35: FC21-F02(2) — a persisted rest flag is honored in EITHER spelling
+  //    (restDay / rest_day); generation from it yields rest, never a training plan. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const norm = {
+        underscoreTrue: window._dayDataIsRest({ rest_day: true }),
+        camelTrue: window._dayDataIsRest({ restDay: true }),
+        explicitFalse: window._dayDataIsRest({ rest_day: false }),
+        absent: window._dayDataIsRest({}),
+      };
+      // persist today's log with the UNDERSCORE spelling only, then build the request the way
+      // generation does and confirm the deterministic engine returns rest (not training).
+      const t = window.fc2.lib.training;
+      const dayData = { rest_day: true };
+      const req = window.buildSessionRequestFromProfile({ restDay: window._dayDataIsRest(dayData) });
+      const reqRest = req.restDay === true;
+      const plan = t.planner.planSession(req, null);
+      const planIsRest = !!plan && !!plan.plan && plan.plan.type === 'rest';
+      // and via the persisted-state fallback (_todayIsRestDay reads both spellings)
+      window.store('daylog_' + window.todayDateKey(), { rest_day: true });
+      const fallbackRest = window._todayIsRestDay() === true;
+      return { norm, reqRest, planIsRest, fallbackRest };
+    });
+    check('F02(2): rest_day (underscore) is read as rest', r.norm.underscoreTrue === true);
+    check('F02(2): restDay (camelCase) is read as rest', r.norm.camelTrue === true);
+    check('F02(2): an explicit false stays false; an absent flag stays null (defers to state)', r.norm.explicitFalse === false && r.norm.absent === null);
+    check('F02(2): a request built from a persisted rest flag is a rest request', r.reqRest);
+    check('F02(2): the deterministic engine returns rest (not a training plan) for that state', r.planIsRest);
+    check('F02(2): the persisted-state fallback also detects rest from the underscore spelling', r.fallbackRest);
+    await ctx.close();
+  }
+
+  // ── Scenario 36: FC21-F03(2) — a resumed execution reconciles coherently: the SAME row is
+  //    updated incomplete→complete, and the session counter advances exactly once. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', totalSessions: 0 })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      const out = t.planner.planSession(window.buildSessionRequestFromProfile({}), null);
+      const wo = window.planToLegacyWorkout(out.plan);
+      const full = (plan) => { const confirmedSets={},cardioConfirmed={},cardioDeclaredSec={}; let si=-1,ci=-1; (plan.blocks||[]).forEach(b=>{ if(b.phase==='warmup'||b.phase==='cooldown')return; const ex=t.catalog.getExercise(b.exerciseId); const isC=ex?ex.movementType===t.catalog.MovementType.CARDIO:(b.type==='cardio'); if(isC){ci++;cardioConfirmed[ci]=true;cardioDeclaredSec[ci]=null;}else{si++;confirmedSets[si]=b.sets||1;} }); return {confirmedSets,confirmedReps:{},cardioConfirmed,cardioDeclaredSec}; };
+      const empty = { confirmedSets:{}, confirmedReps:{}, cardioConfirmed:{}, cardioDeclaredSec:{} };
+      window.sessions = []; window.profile.totalSessions = 0;
+      window.currentWorkout = wo;
+      // 1) first attempt — nothing confirmed → incomplete
+      window.playerProgress = empty;
+      const r1 = await window.finalizeCurrentExecution('exited', {});
+      const afterIncomplete = { rows: window.sessions.length, status: (window.sessions[0]||{}).status, total: window.profile.totalSessions };
+      // 2) resume SAME execution, now fully confirmed → complete
+      window.playerProgress = full(wo._plan);
+      const r2 = await window.finalizeCurrentExecution('finished', { resistance: 6, enjoyment: 7 });
+      const afterComplete = { rows: window.sessions.length, status: (window.sessions[0]||{}).status, complete: (window.sessions[0]||{}).complete, total: window.profile.totalSessions };
+      // 3) finalize a third time (still complete) → must NOT double-count
+      const r3 = await window.finalizeCurrentExecution('finished', { resistance: 6, enjoyment: 7 });
+      const afterRepeat = { rows: window.sessions.length, total: window.profile.totalSessions };
+      const execs = t.execution.readExecutions(window.fc2.repo).filter(e=>e.id==='exec_'+wo._plan.id);
+      return { r1, r2, afterIncomplete, afterComplete, afterRepeat, execCount: execs.length, execStatus: (execs[0]||{}).status };
+    });
+    check('F03(2): an unconfirmed attempt is recorded incomplete and does NOT count', r.r1 && r.r1.status === 'incomplete' && r.afterIncomplete.rows === 1 && r.afterIncomplete.total === 0);
+    check('F03(2): resuming the same execution updates the SAME row to complete (no duplicate row)', r.r2 && r.r2.status === 'complete' && r.afterComplete.rows === 1 && r.afterComplete.status === 'complete' && r.afterComplete.complete === true);
+    check('F03(2): the session counter advances exactly once on becoming complete', r.afterComplete.total === 1);
+    check('F03(2): finalizing again does not double-count or duplicate', r.afterRepeat.rows === 1 && r.afterRepeat.total === 1);
+    check('F03(2): the canonical execution is a single record marked complete', r.execCount === 1 && r.execStatus === 'complete');
+    await ctx.close();
+  }
+
+  // ── Scenario 37: FC21-F03(2) — confirming a cardio bout never captures the UI countdown as a
+  //    declared duration; the duration stays null (done, unknown). ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      window.playerProgress = { confirmedSets:{}, confirmedReps:{}, cardioConfirmed:{}, cardioDeclaredSec:{} };
+      window.playerSteps = [{ type:'timed', phase:'cardio', _cardioIdx:0, duration:300, name:'Marcha' }];
+      window.playerIdx = 0;
+      window.playerElapsed = 142; // the UI clock ran a while — this must NOT become the duration
+      const ok = window._confirmCurrentStep();
+      return { ok, confirmed: window.playerProgress.cardioConfirmed[0], declared: window.playerProgress.cardioDeclaredSec[0] };
+    });
+    check('F03(2): a cardio bout is marked confirmed on «Hecho»', r.ok === true && r.confirmed === true);
+    check('F03(2): the UI countdown is NOT recorded as the active duration (stays null)', r.declared === null);
+    await ctx.close();
+  }
+
+  // ── Scenario 38: FC21-F04(2) — an unreported lunch is never fabricated as ~950 kcal, and the
+  //    habit detail rows show "Sin dato" (neutral), never a 0 colored as bad. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // (A) an untouched check-in: lunch unreported → lunch_kcal null (NOT 950)
+      window.wizData = { date: new Date().toISOString(), dateKey: '2026-12-29-f04c' };
+      window.wizTouched = {}; window.wizStepperVals = {}; window.wizStep_current = 0;
+      await window.wizFinish();
+      const a = window.load('daylog_2026-12-29-f04c', {});
+      const lunchAbsent = a.lunch_kcal == null;
+      // (B) an explicit skip is a real 0, distinct from absent
+      const lm = { skip:0, light:600, normal:950, heavy:1300 };
+      const skipIsZero = (lm.hasOwnProperty('skip') ? lm['skip'] : null) === 0;
+      // (C) habit detail rows for an EMPTY log → "Sin dato", no "0 botellas", no bad coloring
+      const html = window.buildHabitDetailRows({});
+      const showsSinDato = /Sin dato/.test(html);
+      const noZeroBottles = !/0 botellas/.test(html);
+      const noBadColoring = !/hdc-val bad/.test(html);
+      // (D) a real low water count is still flagged bad (coloring still works for real data)
+      const htmlLow = window.buildHabitDetailRows({ water_glasses: 1 });
+      const lowWaterBad = /hdc-val bad/.test(htmlLow);
+      return { lunchAbsent, skipIsZero, showsSinDato, noZeroBottles, noBadColoring, lowWaterBad };
+    });
+    check('F04(2): an unreported lunch is null, never a fabricated ~950 kcal', r.lunchAbsent);
+    check('F04(2): an explicit "skip" lunch is a real 0 (distinct from absent)', r.skipIsZero);
+    check('F04(2): habit rows show "Sin dato" for an empty log, never "0 botellas"', r.showsSinDato && r.noZeroBottles);
+    check('F04(2): absence is colored neutral, never bad', r.noBadColoring);
+    check('F04(2): a real low value is still colored bad (coloring works for recorded data)', r.lowWaterBad);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

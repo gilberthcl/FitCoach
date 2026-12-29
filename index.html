@@ -2839,16 +2839,33 @@ async function _restoreBundle(bundle){
   }
 
   // 2) Build and validate the sensitive KV set from legacy (strip apiKey).
+  //    FC21-F05(2): legacy values may be raw JSON STRINGS (as stored in localStorage). We
+  //    normalize them to objects so the secure KV store holds the same shape `store()` would
+  //    write — we never persist a JSON string where an object is expected.
   var kvEntries=[];
   Object.keys(legacy).forEach(function(fk){
     if(fk.indexOf('fc_')!==0) return;
     var kk=fk.slice(3); if(kk==='apikey_backup') return;
+    var raw=legacy[fk];
+    if(typeof raw==='string'){ var s=raw.trim(); if(s && (s[0]==='{'||s[0]==='[')){ try{ raw=JSON.parse(s); }catch(e){ /* keep as string */ } } }
     // B05: deep-strip credentials from EVERY restored value at any depth (not just
     // profile.apiKey). The destination's own authorized key is preserved separately.
-    var val=_stripSecretFields(legacy[fk]);
+    var val=_stripSecretFields(raw);
     try{ JSON.stringify(val); }catch(e){ throw new Error('valor no serializable en '+fk); }
     kvEntries.push({ k:kk, v:val });
   });
+
+  // FC21-F05(2): SEMANTIC validation BEFORE any mutation. Atomicity alone is not enough — a
+  // restore that commits an EMPTY or malformed bundle would still wipe the existing profile
+  // and history. A valid restore must carry either a real, completed profile object, or at
+  // least one canonical record. An empty/incomplete/incompatible bundle is rejected here,
+  // leaving existing data untouched.
+  var profEntry = kvEntries.filter(function(e){ return e.k==='profile'; })[0];
+  var profObj = profEntry ? profEntry.v : null;
+  var profileValid = profObj && typeof profObj==='object' && !Array.isArray(profObj) && profObj.onboardingComplete===true;
+  if(!profileValid && canonRecs.length===0){
+    throw new Error('La copia no contiene un perfil válido ni registros, así que no se restaura: tus datos actuales se conservan intactos. Usa una copia completa de FitCoach.');
+  }
 
   if(_secureBacked()){
     // 3a) One atomic encrypted commit: replace all app_kv + merge canonical records.
@@ -2990,12 +3007,15 @@ function initHome(){
 
   var todayWOs = load('today_workouts', null);
   var todayWO  = load('today_workout',  null);
-  var hasOptions  = todayWOs && todayWOs.workouts && isSameDay(todayWOs.generatedAt, new Date().toISOString());
-  var hasSelected = todayWO  && isSameDay(todayWO.generatedAt,  new Date().toISOString());
+  // FC21-F01(2): rebuild cached wrappers from their canonical plans before any use/render.
+  var selectedFresh = (todayWO && isSameDay(todayWO.generatedAt, new Date().toISOString())) ? _rehydrateWorkout(todayWO) : null;
+  var optionsFresh  = (todayWOs && isSameDay(todayWOs.generatedAt, new Date().toISOString())) ? _rehydrateWorkoutList(todayWOs) : null;
+  var hasOptions  = !!optionsFresh;
+  var hasSelected = !!selectedFresh;
   var btn = document.getElementById('today-start-btn');
   if(hasSelected){
-    currentWorkout = todayWO;
-    // If workout was marked complete today, show completed state
+    // keep completion bookkeeping from the stored wrapper, but render only rebuilt local text
+    currentWorkout = selectedFresh;
     if(todayWO.completedAt && isSameDay(todayWO.completedAt, new Date().toISOString())){
       showTodayCompleted();
     } else {
@@ -3006,7 +3026,7 @@ function initHome(){
     if(document.getElementById('today-eyebrow')) document.getElementById('today-eyebrow').textContent='Generadas por Claude';
     if(document.getElementById('today-title')) document.getElementById('today-title').textContent='3 rutinas listas para hoy';
     if(document.getElementById('today-sub'))   document.getElementById('today-sub').textContent='Elige la que más se ajuste a tu día.';
-    if(btn){ btn.innerHTML='Ver mis rutinas de hoy '+HERO_ARROW; btn.onclick=function(){showPicker(todayWOs.workouts);}; }
+    if(btn){ btn.innerHTML='Ver mis rutinas de hoy '+HERO_ARROW; btn.onclick=function(){showPicker(optionsFresh);}; }
   } else {
     var tg2=document.getElementById('today-tag'); if(tg2){ tg2.textContent='Pendiente'; tg2.className='tag'; }
     if(document.getElementById('today-eyebrow')) document.getElementById('today-eyebrow').textContent='Sesión del día';
@@ -3110,10 +3130,11 @@ function showTodayReady(){
 
 function resumeOrStartWorkout(){
   if(!currentWorkout){
-    // No workout selected — try cached options
+    // No workout selected — try cached options (rebuilt from canonical plans before render)
     var cached = load('today_workouts', null);
-    if(cached && cached.workouts && isSameDay(cached.generatedAt, new Date().toISOString())){
-      showPicker(cached.workouts);
+    var freshList = (cached && isSameDay(cached.generatedAt, new Date().toISOString())) ? _rehydrateWorkoutList(cached) : null;
+    if(freshList){
+      showPicker(freshList);
     } else {
       openWizard();
     }
@@ -3786,7 +3807,15 @@ function buildSessionRequestFromProfile(opts){
 }
 // Single source of truth for "today is a rest day", read from the persisted day log.
 function _todayIsRestDay(){
-  try{ var d=load('daylog_'+todayDateKey(), null); return !!(d && (d.restDay===true || d.rest_day===true)); }catch(e){ return false; }
+  try{ var d=load('daylog_'+todayDateKey(), null); return _dayDataIsRest(d)===true; }catch(e){ return false; }
+}
+// FC21-F02(2): normalize a day log's rest flag across BOTH historical key spellings
+// (restDay / rest_day). Returns true/false when explicitly set, or null when unspecified so
+// the request builder falls back to the persisted day state (one source of truth).
+function _dayDataIsRest(dd){
+  if(dd && (dd.restDay===true || dd.rest_day===true)) return true;
+  if(dd && (dd.restDay===false || dd.rest_day===false)) return false;
+  return null;
 }
 
 // Confirmed restriction observations as structured engine inputs. Each carries its raw
@@ -3861,6 +3890,32 @@ function planToLegacyWorkout(plan){
     warmup:warm, exercises:main, cardio:cardio, cooldown:cool,
     coachNote:'', _source:'offline-engine', _plan:plan, isRest:isRest, _blocked:!!plan.blocked, _baselineOnly:baselineOnly,
   };
+}
+
+// FC21-F01(2): a cached/persisted workout wrapper (fc_today_workout[s]) may carry stale or
+// hostile free text (coachNote / description / focusArea / title) from a prior AI run or a
+// tampered store. BEFORE any render we rebuild the wrapper from its canonical `_plan` using
+// LOCAL catalog text only. If there is no usable canonical plan, the cache is untrusted →
+// return null so the caller regenerates instead of rendering attacker-controlled text.
+function _rehydrateWorkout(wo){
+  if(!wo || typeof wo!=='object') return null;
+  var plan = wo._plan;
+  if(!plan || typeof plan!=='object' || typeof plan.type!=='string' || !Array.isArray(plan.blocks)) return null;
+  try{
+    var fresh = planToLegacyWorkout(plan);   // local text only; coachNote '', local description/title/focus
+    if(!fresh) return null;
+    fresh.generatedAt = (typeof wo.generatedAt==='string') ? wo.generatedAt : null;
+    fresh.completedAt = (typeof wo.completedAt==='string') ? wo.completedAt : null;
+    return fresh;
+  }catch(e){ return null; }
+}
+// Rehydrate a cached {workouts:[...]} bundle. Returns a fresh local array, or null if ANY
+// entry lacks a usable canonical plan (→ caller regenerates; never renders the stale bundle).
+function _rehydrateWorkoutList(cached){
+  if(!cached || !Array.isArray(cached.workouts) || !cached.workouts.length) return null;
+  var out=[];
+  for(var i=0;i<cached.workouts.length;i++){ var r=_rehydrateWorkout(cached.workouts[i]); if(!r) return null; out.push(r); }
+  return out;
 }
 
 async function generateOfflineWorkout(opts){
@@ -3988,24 +4043,31 @@ async function finalizeCurrentExecution(reason, feedback){
   var exCount = ((wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cooldown||[]).length);
   var execId = (wo._plan && wo._plan.id) ? ('exec_'+wo._plan.id) : null;
   var dayKey = todayDateKey();
-  var already = sessions.some(function(s){ return (execId && s.execId===execId) || (s._dayKey===dayKey && (s.title||s.workoutTitle)===(wo.title||'Sesión')); });
-  if(!already){
-    sessions.unshift({
-      date: new Date().toISOString(), _dayKey: dayKey, execId: execId,
-      title: wo.title||'Sesión', workoutTitle: wo.title||'Sesión',
-      focusArea: wo.focusArea||'Full Body',
-      feedback: reason, complete: complete, status: status||'unverified',
-      resistance: hasResist ? feedback.resistance : null,
-      enjoyment:  hasEnjoy  ? feedback.enjoyment  : null,
-      exercises: exCount, duration: durationMin, kcal: 0,
-      level: profile.level, weekDay: profile.weekDay||1, weight: profile.currentWeight,
-    });
-    if(sessions.length>200) sessions.pop();
-    store('sessions', sessions);
-  }
+  // FC21-F03(2): reconcile by STABLE execId (not title/day, which could strand a prior
+  // incomplete row or merge two different sessions). A re-attempt of the SAME execution
+  // UPDATES its one row in place — so an incomplete→complete retry becomes complete — and the
+  // counter advances exactly ONCE, the first time this execution is genuinely complete.
+  var idx = -1;
+  if(execId){ for(var si=0; si<sessions.length; si++){ if(sessions[si].execId===execId){ idx=si; break; } } }
+  else { for(var sj=0; sj<sessions.length; sj++){ if(sessions[sj]._dayKey===dayKey && (sessions[sj].title||sessions[sj].workoutTitle)===(wo.title||'Sesión')){ idx=sj; break; } } }
+  var already = (idx>=0);
+  var wasCounted = already && !!sessions[idx]._counted;
+  var row = {
+    date: (already && sessions[idx].date) ? sessions[idx].date : new Date().toISOString(),
+    _dayKey: dayKey, execId: execId, _counted: wasCounted,
+    title: wo.title||'Sesión', workoutTitle: wo.title||'Sesión',
+    focusArea: wo.focusArea||'Full Body',
+    feedback: reason, complete: complete, status: status||'unverified',
+    resistance: hasResist ? feedback.resistance : null,
+    enjoyment:  hasEnjoy  ? feedback.enjoyment  : null,
+    exercises: exCount, duration: durationMin, kcal: 0,
+    level: profile.level, weekDay: profile.weekDay||1, weight: profile.currentWeight,
+  };
+  if(already){ sessions[idx]=row; } else { sessions.unshift(row); if(sessions.length>200) sessions.pop(); }
 
-  // 3) Counters/streak/level advance ONLY for a genuinely-completed session.
-  if(complete && !already){
+  // 3) Counters/streak/level advance ONLY the first time this execution becomes complete.
+  if(complete && !wasCounted){
+    row._counted = true;
     if(hasResist) profile.lastResistance=feedback.resistance;
     if(hasEnjoy)  profile.lastEnjoyment=feedback.enjoyment;
     profile.lastFeedback=reason;
@@ -4020,6 +4082,7 @@ async function finalizeCurrentExecution(reason, feedback){
       showToast(' ¡Has avanzado a nivel Intermedio! Nuevos ejercicios desbloqueados.');
     }
   }
+  store('sessions', sessions);
   store('today_workout', Object.assign({}, wo, { generatedAt: wo.generatedAt||new Date().toISOString(), completedAt: complete?new Date().toISOString():(wo.completedAt||null) }));
   store('profile', profile);
   return { status:status, complete:complete, already:already };
@@ -4031,7 +4094,7 @@ async function generateWorkouts(dayData){
   if(!profile.apiKey){
     // F5: no API key is NOT a dead end — generate a safe offline session locally.
     showGenOverlay('Generando sin conexión...','Sin clave de API: creo una sesión segura con el motor local (con cardio incluido). Añade tu clave en Ajustes para variantes con IA.');
-    var woOff = await generateOfflineWorkout({ restDay: !!(dayData&&dayData.restDay) });
+    var woOff = await generateOfflineWorkout({ restDay: _dayDataIsRest(dayData) });
     hideGenOverlay();
     if(!woOff) return;
     store('today_workouts', { workouts:[woOff], generatedAt:new Date().toISOString(), offline:true });
@@ -4042,9 +4105,12 @@ async function generateWorkouts(dayData){
   showGenOverlay('Generando 3 opciones...','Claude está diseñando 3 workouts personalizados para ti. Esto solo toma unos segundos.');
 
   // ─── Build rich context ───
-  var lastFeedback  = profile.lastFeedback || 'right';
-  var lastResist    = profile.lastResistance || 5;
-  var lastEnjoy     = profile.lastEnjoyment || 5;
+  // FC21-F04(2): a missing prior rating stays UNKNOWN (null) — we never fabricate a "5/10"
+  // last session, which would drive the adaptation as if a real moderate session had happened.
+  var lastFeedback  = profile.lastFeedback || null;
+  var lastResist    = _wnum(profile.lastResistance);   // null when never rated
+  var lastEnjoy     = _wnum(profile.lastEnjoyment);    // null when never rated
+  var hasPriorRating = (lastResist!=null || lastEnjoy!=null);
   var daysSinceStart = Math.floor((Date.now() - new Date(profile.joinDate).getTime()) / 86400000);
   var cwv=_num(profile.currentWeight), swv=_num(profile.startWeight), gwv=_num(profile.goalWeight), hv=_num(profile.height);
   var weightLost    = (swv!=null&&cwv!=null) ? Math.max(0, swv-cwv) : null;
@@ -4088,17 +4154,18 @@ async function generateWorkouts(dayData){
   // "maximum intensity" from a single easy/great report (fixes audit F7). A single
   // easy session suggests a SMALL step only if the pattern holds; a hard session
   // de-loads promptly.
-  if(lastResist <= 3) adaptRule = 'AJUSTE LEVE AL ALZA (solo si varias sesiones recientes fueron fáciles): puedes añadir 1–2 repeticiones o una serie extra en uno o dos ejercicios, con buena técnica. No subas la intensidad de forma brusca por una sola sesión fácil.';
-  else if(lastResist <= 5 && lastFeedback==='easy') adaptRule = 'MANTENER O AJUSTE MÍNIMO: si se repite la facilidad, 1 repetición más o 5s menos de descanso. Prioriza técnica y constancia sobre subir carga.';
-  else if(lastResist >= 8 && lastEnjoy >= 7) adaptRule = 'MANTENER: sesión exigente pero bien tolerada. Mantén el nivel y varía ejercicios; no es necesario subir.';
-  else if(lastResist >= 8) adaptRule = 'REDUCIR CARGA: la última sesión fue demasiado dura. Baja repeticiones, aumenta el descanso y usa variaciones más fáciles; la recuperación es parte del progreso.';
-  else if(lastEnjoy <= 3) adaptRule = 'CAMBIAR EJERCICIOS: no le gustó el último workout (gusto '+lastEnjoy+'/10). Priorizar variedad y ejercicios más dinámicos aunque sea nivel similar.';
-  else adaptRule = 'PROGRESIÓN SUAVE: último workout bien (dificultad '+lastResist+'/10, gusto '+lastEnjoy+'/10). Agregar 1 rep por ejercicio, mismo nivel general.';
+  if(!hasPriorRating) adaptRule = 'SIN REGISTRO PREVIO DE ESFUERZO: no asumas un nivel. Empieza conservador, prioriza técnica y rango de movimiento, y usa esta sesión para establecer una línea base. No subas intensidad sin datos.';
+  else if(lastResist!=null && lastResist <= 3) adaptRule = 'AJUSTE LEVE AL ALZA (solo si varias sesiones recientes fueron fáciles): puedes añadir 1–2 repeticiones o una serie extra en uno o dos ejercicios, con buena técnica. No subas la intensidad de forma brusca por una sola sesión fácil.';
+  else if(lastResist!=null && lastResist <= 5 && lastFeedback==='easy') adaptRule = 'MANTENER O AJUSTE MÍNIMO: si se repite la facilidad, 1 repetición más o 5s menos de descanso. Prioriza técnica y constancia sobre subir carga.';
+  else if(lastResist!=null && lastResist >= 8 && lastEnjoy!=null && lastEnjoy >= 7) adaptRule = 'MANTENER: sesión exigente pero bien tolerada. Mantén el nivel y varía ejercicios; no es necesario subir.';
+  else if(lastResist!=null && lastResist >= 8) adaptRule = 'REDUCIR CARGA: la última sesión fue demasiado dura. Baja repeticiones, aumenta el descanso y usa variaciones más fáciles; la recuperación es parte del progreso.';
+  else if(lastEnjoy!=null && lastEnjoy <= 3) adaptRule = 'CAMBIAR EJERCICIOS: no le gustó el último workout (gusto '+lastEnjoy+'/10). Priorizar variedad y ejercicios más dinámicos aunque sea nivel similar.';
+  else adaptRule = 'PROGRESIÓN SUAVE: último workout bien ('+(lastResist!=null?('dificultad '+lastResist+'/10'):'dificultad sin registro')+(lastEnjoy!=null?(', gusto '+lastEnjoy+'/10'):'')+'). Agregar 1 rep por ejercicio, mismo nivel general.';
 
   // Engine request + the eligible exercise menu the AI must choose from (F1: the AI
   // is bound to the same catalog + equipment + content gate as the offline path).
   var aiReq = buildSessionRequestFromProfile({
-    restDay: !!(dayData && dayData.restDay),
+    restDay: _dayDataIsRest(dayData),
     readiness: (dayData && dayData.feeling === 'low') ? 'low' : (dayData && dayData.feeling === 'great' ? 'high' : null),
   });
   // B02/INV-06: the DETERMINISTIC engine decides rest/blocked BEFORE we ever consult the
@@ -4116,7 +4183,21 @@ async function generateWorkouts(dayData){
         showPicker([woRest]);
         return;
       }
-    }catch(e){ console.warn('deterministic pre-check failed', e&&e.message); }
+    }catch(e){
+      // FC21-F02(2): a FAILED deterministic pre-check must NOT fall through to a trusted AI
+      // call — we cannot confirm this is not a rest/blocked day. Fail closed to the local
+      // engine (which itself encodes rest/blocked), and never spend/trust an AI generation.
+      console.warn('deterministic pre-check failed', e&&e.message);
+      var woSafe=await generateOfflineWorkout({ restDay: _dayDataIsRest(dayData) });
+      hideGenOverlay();
+      if(woSafe){ store('today_workouts',{workouts:[woSafe],generatedAt:new Date().toISOString(),offline:true,provenance:'local'}); showToast('No se pudo validar el estado para la IA; se generó una sesión local segura.'); showPicker([woSafe]); }
+      return;
+    }
+  } else {
+    // No engine/request available → cannot verify rest/blocked. Do not call the AI blindly.
+    hideGenOverlay();
+    showToast('Motor de entrenamiento no disponible; no se puede generar con IA de forma segura.');
+    return;
   }
   var menu = aiReq ? _eligibleMenuForPrompt(aiReq) : { strength:[], cardio:[] };
   var menuText = 'STRENGTH / CALISTHENICS (use the exerciseId exactly as written):\n'
@@ -4152,7 +4233,7 @@ async function generateWorkouts(dayData){
     'REQUIRED today: '+suggestedFocus+' — do NOT repeat '+lastFocus+' unless it was Core (which can be combined with anything)',
     '',
     '## LAST WORKOUT FEEDBACK',
-    'Overall: '+lastFeedback+' | Resistance felt: '+lastResist+'/10 | Enjoyment: '+lastEnjoy+'/10',
+    'Overall: '+(lastFeedback||'sin registro')+' | Resistance felt: '+(lastResist!=null?lastResist+'/10':'sin registro')+' | Enjoyment: '+(lastEnjoy!=null?lastEnjoy+'/10':'sin registro'),
     'ADAPTATION REQUIRED: '+adaptRule,
     '',
     '## RECENT SESSION HISTORY',
@@ -4280,6 +4361,12 @@ function _estWorkoutMinutes(wo){
 
 // ─── PICKER ───
 function showPicker(workouts){
+  // FC21-F01(2): defense-in-depth — render only wrappers rebuilt from a canonical plan with
+  // local text. Any entry carrying stored free text is rebuilt; one without a usable plan is
+  // dropped. If nothing survives, regenerate rather than render untrusted cache.
+  var safe=[]; (workouts||[]).forEach(function(w){ var r=_rehydrateWorkout(w); if(r) safe.push(r); });
+  if(!safe.length){ openWizard(); return; }
+  workouts = safe;
   pickerWorkouts = workouts;
   selectedPickerIdx = -1;
   // Force screen visible before rendering so flex layout computes correctly
@@ -4328,10 +4415,8 @@ function renderPicker(){
     if(cdNames){
       exRows += '<div class="wopt-cooldown"> Enfriamiento: '+esc(cdNames)+'</div>';
     }
-    // Coach note
-    if(wo.coachNote){
-      exRows += '<div class="wopt-coach-note"> '+esc(wo.coachNote)+'</div>';
-    }
+    // FC21-F01(2): no coach note is rendered. Any note is model/stored free text with no
+    // coaching authority; wrappers are rebuilt locally (coachNote is always '').
 
     // FC21-L02: count ALL movements (cardio included) and show a REAL time estimate from
     // the plan (never a fixed "~30 min"). No kcal chip — energy is not measured and showing
@@ -4346,7 +4431,7 @@ function renderPicker(){
           +'<div class="wopt-title">'+esc(wo.title||'Opción '+(idx+1))+'</div>'
           +'<div class="wopt-desc">'+esc(wo.description||'')+'</div>'
           +'<div class="wopt-meta">'
-            +'<span class="wopt-chip '+focusClass+'">'+focusEs+'</span>'
+            +'<span class="wopt-chip '+focusClass+'">'+esc(focusEs)+'</span>'
             +'<span class="wopt-chip chip-duration"> ~'+estMin+' min</span>'
             +'<span class="wopt-chip chip-duration">'+totalEx+' ejercicios</span>'
           +'</div>'
@@ -4602,10 +4687,12 @@ function _confirmCurrentStep(){
     return true;
   }
   if(step.type==='timed' && step.phase==='cardio' && step._cardioIdx!=null){
+    // FC21-F03(2): "Hecho" confirms the bout was DONE — it does NOT declare a duration. The
+    // on-screen countdown measures UI time, not activity performed, so we never record it as
+    // the active duration. Duration stays null (done, unknown) unless the user explicitly
+    // declares a measured value (no such input exists yet, so it remains unknown).
     playerProgress.cardioConfirmed[step._cardioIdx] = true;
-    // Duration recorded only if actually measured by the app clock this bout; else unknown.
-    var meas=(typeof playerElapsed==='number'&&playerElapsed>0)?playerElapsed:null;
-    playerProgress.cardioDeclaredSec[step._cardioIdx] = meas;
+    if(playerProgress.cardioDeclaredSec[step._cardioIdx] == null) playerProgress.cardioDeclaredSec[step._cardioIdx] = null;
     return true;
   }
   return false;
@@ -4727,8 +4814,25 @@ function runTimedStep(step){
     var remaining = step.duration - playerElapsed;
     updateTimerGiant(remaining, step.duration, false);
     if(remaining<=3 && remaining>0) sndTick();
-    if(remaining<=0){ clearInterval(playerInterval); sndFinal(); nextStep(); }
+    if(remaining<=0){
+      clearInterval(playerInterval); sndFinal();
+      // FC21-F03(2): a WORK block (cardio or a timed strength hold) must NOT auto-advance when
+      // the countdown ends — doing so would skip the explicit confirmation and leave the bout
+      // unrecorded. Land in a confirmation state (user taps «Hecho» or «Saltar»). Warmup,
+      // cooldown and prep/rest are not recorded work, so they advance automatically.
+      if(step.phase==='cardio' || (step.phase==='main' && step.type==='timed')){ _awaitStepConfirmation(step); }
+      else { nextStep(); }
+    }
   }, 1000);
+}
+// FC21-F03(2): the countdown reached zero on a work block. Surface the confirm affordance and
+// wait for an explicit action — we never infer that the block was performed.
+function _awaitStepConfirmation(step){
+  try{
+    var ctx=document.getElementById('timer-context'); if(ctx) ctx.textContent='Pulsa «Hecho» para confirmar';
+    var sub=document.getElementById('ex-name-sub'); if(sub) sub.textContent='Tiempo cumplido. Confirma si lo completaste o sáltalo.';
+    updateTimerGiant(0, step.duration||1, false);
+  }catch(e){}
 }
 
 function runRepsStep(step){
@@ -4769,11 +4873,14 @@ function runRepsStep(step){
     if(playerPaused) return;
     playerElapsed++;
     updateTimerGiantCountUp(playerElapsed);
-    // Auto-advance after autoMax seconds as safety net
+    // FC21-F03(2): the count-up is a pacing aid, NOT a completion signal. When it reaches the
+    // safety-net maximum we stop the clock and wait for the user to confirm the set («Hecho»,
+    // with their rep count) or skip it — we never auto-advance a work set, which would record
+    // it as unperformed while silently moving on.
     if(playerElapsed >= autoMax){
       clearInterval(playerInterval);
       sndSetDone();
-      nextStep();
+      _awaitStepConfirmation(step);
     }
   }, 1000);
 }
@@ -5268,8 +5375,9 @@ function buildWizardSummaryHTML(d){
     html += row('Comida fuera del plan', cheatTxt, 'neutral');
   }
   html += row('Desayuno', bkTxt, bkCls);
+  // FC21-F04(2): an unreported lunch is "Sin dato", never a fabricated "Normal (~950 kcal)".
   var lunchLabels = {skip:'No almorcé',light:'Ligero (~600 kcal)',normal:'Normal (~950 kcal)',heavy:'Abundante (~1300 kcal)'};
-  html += row('Almuerzo de ayer', lunchLabels[d.lunch]||'Normal (~950 kcal)', 'neutral');
+  html += row('Almuerzo de ayer', (d.lunch!=null&&lunchLabels.hasOwnProperty(d.lunch))?lunchLabels[d.lunch]:'Sin dato', 'neutral');
   html += row('Caminata de hoy', walkTodayTxt, walkTodayCls);
   html += row('Cómo me siento', feelTxt, feelCls);
   if(d.feeling_notes) html += row('Notas', d.feeling_notes, 'neutral');
@@ -5640,8 +5748,9 @@ function wizSaveStep(n){
   if(n==='B'){
     var bt=document.getElementById('wq-bkfast-text');
     wizData.breakfast_desc=bt?bt.value.trim():'';
+    // FC21-F04(2): absent lunch answer → null (unknown), never a fabricated 950; keep 0 for skip.
     var lm={skip:0,light:600,normal:950,heavy:1300};
-    wizData.lunch_kcal=lm[wizData.lunch]||950;
+    wizData.lunch_kcal=(wizData.lunch!=null && lm.hasOwnProperty(wizData.lunch)) ? lm[wizData.lunch] : null;
   }
   if(n==='W'){
     if(wizData.walk_today==='yes') wizData.walk_today_logged=true;
@@ -5796,11 +5905,14 @@ async function wizFinish(){
   var hardcoded_kcal_out = 0;
   var flags = [];
 
-  // Lunch (free-style, hardcoded)
+  // Lunch (free-style). FC21-F04(2): an UNANSWERED lunch question contributes NO calories and
+  // stays unknown (null) — we never fabricate a "normal 950 kcal" lunch on absence. An explicit
+  // "skip" is a real 0 and is distinguished from "no answer". `|| 950` is avoided precisely
+  // because 0 is falsy and must survive.
   var lunchKcalMap = {skip:0,light:600,normal:950,heavy:1300};
-  var lunchKcal = lunchKcalMap[wizData.lunch] || 950;
-  hardcoded_kcal_in += lunchKcal;
-  wizData.lunch_kcal = lunchKcal;
+  var lunchKcal = (wizData.lunch!=null && lunchKcalMap.hasOwnProperty(wizData.lunch)) ? lunchKcalMap[wizData.lunch] : null;
+  if(lunchKcal!=null) hardcoded_kcal_in += lunchKcal;
+  wizData.lunch_kcal = lunchKcal;   // null = not reported; 0 = explicitly skipped
 
   // OJ (kcal estimate only from a recorded count; absence contributes nothing and no flag)
   var oj = _wnum(wizData.oj_glasses)||0;
@@ -6065,9 +6177,11 @@ async function startGenFromSummary(){
 
 // ─── SCORE DAY + GENERATE WORKOUTS (combined single API call) ───
 async function scoreAndGenerate(dayData){
-  var lastFeedback = profile.lastFeedback||'right';
-  var lastResist   = profile.lastResistance||5;
-  var lastEnjoy    = profile.lastEnjoyment||5;
+  // FC21-F04(2): unknown prior effort stays null — never a fabricated 5/10.
+  var lastFeedback = profile.lastFeedback||null;
+  var lastResist   = _wnum(profile.lastResistance);
+  var lastEnjoy    = _wnum(profile.lastEnjoyment);
+  var hasPriorRating = (lastResist!=null || lastEnjoy!=null);
   var daysSince    = Math.floor((Date.now()-new Date(profile.joinDate).getTime())/86400000);
   var cwv=_num(profile.currentWeight), swv=_num(profile.startWeight), gwv=_num(profile.goalWeight), hv=_num(profile.height);
   var weightLost   = (swv!=null&&cwv!=null)?Math.max(0,swv-cwv):null;
@@ -6095,10 +6209,11 @@ async function scoreAndGenerate(dayData){
   var adaptRule = '';
   // Bounded, tolerance-based progression — no 25% jumps, no "maximum intensity"
   // from one signal (fixes audit F7).
-  if(lastResist<=3) adaptRule='AJUSTE LEVE (solo si la facilidad se repite): +1 rep o una serie extra en uno o dos ejercicios, con buena técnica. Nada brusco por una sola sesión.';
-  else if(lastResist>=8&&lastEnjoy>=7) adaptRule='MANTENER: exigente pero bien tolerado. Variar ejercicios, mismo nivel.';
-  else if(lastResist>=8) adaptRule='REDUCIR CARGA: demasiado difícil (dif '+lastResist+'/10). Menos repeticiones, más descanso; la recuperación es progreso.';
-  else if(lastEnjoy<=3) adaptRule='CAMBIAR EJERCICIOS: no gustó (gusto '+lastEnjoy+'/10). Más variedad, misma intensidad.';
+  if(!hasPriorRating) adaptRule='SIN REGISTRO PREVIO DE ESFUERZO: no asumas un nivel. Empieza conservador, prioriza técnica y usa esta sesión como línea base.';
+  else if(lastResist!=null&&lastResist<=3) adaptRule='AJUSTE LEVE (solo si la facilidad se repite): +1 rep o una serie extra en uno o dos ejercicios, con buena técnica. Nada brusco por una sola sesión.';
+  else if(lastResist!=null&&lastResist>=8&&lastEnjoy!=null&&lastEnjoy>=7) adaptRule='MANTENER: exigente pero bien tolerado. Variar ejercicios, mismo nivel.';
+  else if(lastResist!=null&&lastResist>=8) adaptRule='REDUCIR CARGA: demasiado difícil (dif '+lastResist+'/10). Menos repeticiones, más descanso; la recuperación es progreso.';
+  else if(lastEnjoy!=null&&lastEnjoy<=3) adaptRule='CAMBIAR EJERCICIOS: no gustó (gusto '+lastEnjoy+'/10). Más variedad, misma intensidad.';
   else adaptRule='PROGRESIÓN SUAVE: +1 rep por ejercicio, mismo nivel general.';
 
   // Feeling adjustment
@@ -6129,7 +6244,9 @@ async function scoreAndGenerate(dayData){
     '## YESTERDAY\'S HABITS (to score)',
     'Sleep: '+(_wnum(dayData.sleep_score)!=null?_pvn(dayData.sleep_score,'/10')+(dayData.sleep_under6?' (LESS THAN 6 HOURS — cortisol risk)':''):'unknown'),
     'Breakfast: '+(dayData.breakfast||'unknown')+(dayData.breakfast_desc?' — '+dayData.breakfast_desc:'')+(dayData.had_bread?' [ATE BREAD]':''),
-    'Lunch: free-style (not tracked in detail). Estimated '+(dayData.lunch_kcal||950)+' kcal ('+(dayData.lunch||'normal')+' portion). Do not ask for more detail — this is intentional.',
+    // FC21-F04(2): never assert a "normal 950 kcal" lunch when none was reported. Absence is
+    // surfaced as unknown; an explicit portion is labeled an app estimate, not a measurement.
+    'Lunch: '+(dayData.lunch_kcal!=null ? ('~'+dayData.lunch_kcal+' kcal (app estimate from meal size, NOT measured; '+(dayData.lunch||'unknown')+' portion)') : 'unknown — not reported; do NOT assume a value'),
     'Water (600ml bottles, goal 4 = 2.4L): '+_pvn(dayData.water_glasses),
     'OJ glasses: '+_pvn(dayData.oj_glasses)+(_wnum(dayData.oj_glasses)?' (~'+(dayData.oj_glasses*120)+' kcal sugar, estimate)':''),
     'Energy drinks: Jet large 600ml: '+_pvn(dayData.jet_large)+', Jet small 350ml: '+_pvn(dayData.jet_small)+', Coke Zero big glasses: '+_pvn(dayData.coke_zero),
@@ -6138,8 +6255,8 @@ async function scoreAndGenerate(dayData){
     'Excess carbs/rice: '+(dayData.excess_carbs||'no'),
     'Ate out: '+(dayData.ate_out||'no')+(dayData.ate_out_desc?' — '+dayData.ate_out_desc:''),
     'Walk/jog yesterday: '+(dayData.walk_yday||'no')+(dayData.walk_duration?' '+dayData.walk_duration+'min '+(dayData.walk_type||'walk'):''),
-    'Hardcoded kcal IN (OJ+bread+snacks): '+dayData.hardcoded_kcal_in+' kcal',
-    'Hardcoded kcal OUT (walk burn): '+dayData.hardcoded_kcal_out+' kcal',
+    'Hardcoded kcal IN (OJ+bread+snacks): '+(dayData.hardcoded_kcal_in!=null?dayData.hardcoded_kcal_in+' kcal':'unknown'),
+    'Hardcoded kcal OUT (walk burn): '+(dayData.hardcoded_kcal_out!=null?dayData.hardcoded_kcal_out+' kcal':'unknown'),
     '',
     '## TODAY',
     'Feeling: '+(dayData.feeling||'ok'),
@@ -6630,14 +6747,17 @@ function renderHabitsPanel(){
 
 function buildHabitDetailRows(l){
   var score=l.score||{};
+  // FC21-F04(2): a missing answer is "Sin dato" (neutral), NEVER rendered as 0 and NEVER
+  // colored bad. Only an explicitly-recorded value is shown and (for recovery metrics) colored.
+  var sleepN=_wnum(l.sleep_score), waterN=_wnum(l.water_glasses), ojN=_wnum(l.oj_glasses), jetN=_wnum(l.jet_count);
   var rows=[
-    {label:'Sueño', val:(l.sleep_score||'?')+'/10'+(l.sleep_under6?' (menos de 6h)':''), cls:(l.sleep_score||0)>=7?'good':(l.sleep_score||0)>=5?'neutral':'bad'},
-    {label:'Agua', val:(l.water_glasses||0)+' botellas', cls:(l.water_glasses||0)>=4?'good':(l.water_glasses||0)>=2?'neutral':'bad'},
+    {label:'Sueño', val:(sleepN!=null?(sleepN+'/10'+(l.sleep_under6?' (menos de 6h)':'')):'Sin dato'), cls:(sleepN==null?'neutral':sleepN>=7?'good':sleepN>=5?'neutral':'bad')},
+    {label:'Agua', val:(waterN!=null?(waterN+' botellas'):'Sin dato'), cls:(waterN==null?'neutral':waterN>=4?'good':waterN>=2?'neutral':'bad')},
     // FC21-H05: food choices are logged neutrally — never colored good/bad, never
     // annotated with calories, and no calorie-balance/deficit row. Hydration, sleep and
     // movement keep gentle supportive coloring because they track recovery, not restriction.
-    {label:'Jugo naranja', val:(l.oj_glasses||0)+' vasos', cls:'neutral'},
-    {label:'Jet Zero / Energéticas', val:(l.jet_count||0)+' latas', cls:'neutral'},
+    {label:'Jugo naranja', val:(ojN!=null?(ojN+' vasos'):'Sin dato'), cls:'neutral'},
+    {label:'Jet Zero / Energéticas', val:(jetN!=null?(jetN+' latas'):'Sin dato'), cls:'neutral'},
     {label:'Pan en desayuno', val:l.had_bread?'Sí':'No', cls:'neutral'},
     {label:'Cena', val:{no:'No cenó',light:'Algo ligero',full:'Cena completa'}[l.dinner]||(l.dinner||'—'), cls:'neutral'},
     {label:'Picar de noche', val:{no:'No',little:'Un poco',lot:'Bastante'}[l.night_snack]||(l.night_snack||'—'), cls:'neutral'},
