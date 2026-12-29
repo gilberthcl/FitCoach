@@ -3772,13 +3772,21 @@ function buildSessionRequestFromProfile(opts){
   // inference is unsafe — but the restriction is now part of the request, and the offline
   // pool is already the low-impact baseline (mobility + comfortable cardio).
   var allowUnreviewed = FC_DEV_TOOLS && !!load('train_allow_unreviewed', false);
+  // F02: ONE construction from current persisted state. restDay is taken from today's
+  // persisted log unless the caller passed an explicit value, so the start/resume gate and
+  // the generators all see the same rest/restriction state (never silently restDay:false).
+  var isRest = (opts.restDay != null) ? !!opts.restDay : _todayIsRestDay();
   return t.session.makeRequest({
     mode: mode, locationId: locationId, instances: instances,
     timeBudgetMin: timeBudget, readiness: opts.readiness || null,
     confirmedRestrictions: _structuredRestrictions(),
-    restDay: !!opts.restDay, dateLocal: todayDateKey(),
+    restDay: isRest, dateLocal: todayDateKey(),
     policy: { allowPendingContent: allowUnreviewed },
   });
+}
+// Single source of truth for "today is a rest day", read from the persisted day log.
+function _todayIsRestDay(){
+  try{ var d=load('daylog_'+todayDateKey(), null); return !!(d && (d.restDay===true || d.rest_day===true)); }catch(e){ return false; }
 }
 
 // Confirmed restriction observations as structured engine inputs. Each carries its raw
@@ -3786,7 +3794,11 @@ function buildSessionRequestFromProfile(opts){
 // restrictions exclude nothing automatically (no clinical inference) but still enter the
 // request so the fingerprint changes and the plan records them.
 function _structuredRestrictions(){
-  if(!_fc2Ready()) return [];
+  // F02: a read FAILURE must never be treated as "no restrictions" (fail-open). On error we
+  // return a single UNRESOLVED sentinel restriction so the engine blocks the session until
+  // restrictions can be read and resolved. Storage-not-ready likewise yields the sentinel.
+  var FAILSAFE=[{ rawLabel:'__restriction_read_failed__', excludeExerciseIds:[], excludePatterns:[] }];
+  if(!_fc2Ready()) return FAILSAFE;
   try{
     return fc2.repo.listByKind('observation').filter(function(r){
       var d=r.data||{}; return (r.id||'').indexOf('obs_')===0 && (d.isRestriction || d.metric==='restriction');
@@ -3794,11 +3806,12 @@ function _structuredRestrictions(){
       var d=r.data||{};
       return {
         rawLabel: String(d.rawLabel||d.originalValue||''),
+        resolved: d.resolved===true || d.acknowledged===true,
         excludeExerciseIds: Array.isArray(d.excludeExerciseIds)? d.excludeExerciseIds.slice() : [],
         excludePatterns: Array.isArray(d.excludePatterns)? d.excludePatterns.slice() : [],
       };
     });
-  }catch(e){ return []; }
+  }catch(e){ try{console.warn('[fc2] restriction read failed; blocking session',e&&e.message);}catch(_){ } return FAILSAFE; }
 }
 
 // FC21-M04: decide cardio vs. non-cardio by the catalog's movement type, NEVER by the
@@ -3832,15 +3845,21 @@ function planToLegacyWorkout(plan){
   // "pending" until licensed/reviewed media is added), the safe local session is a
   // mobility + gentle-cardio baseline. Say so plainly instead of pretending.
   var baselineOnly = !isRest && main.length===0;
-  var desc = isRest ? (plan.note||'El descanso es parte del progreso.')
+  // F01: ALL user-facing text here is fixed local copy chosen by the type of plan — the
+  // model's `plan.note` is NEVER surfaced (not as description, not as a coach note). A
+  // blocked plan gets its own local message; a rest plan a neutral local one.
+  var desc = isRest
+    ? (plan.blocked
+        ? 'Hoy no hay una sesión segura y compatible. Descansa; revisa tus restricciones o tu equipo antes de entrenar.'
+        : 'Día de descanso: el descanso es parte del progreso.')
     : baselineOnly ? 'Sesión base segura: movilidad y cardio de ritmo cómodo. La biblioteca de fuerza se activa cuando se añada contenido revisado.'
     : 'Sesión segura con calentamiento, trabajo, cardio de ritmo cómodo y enfriamiento.';
   return {
-    title: isRest ? 'Día de descanso' : (titleByMode[plan.mode]||'Sesión de entrenamiento'),
+    title: isRest ? (plan.blocked ? 'Sin sesión disponible' : 'Día de descanso') : (titleByMode[plan.mode]||'Sesión de entrenamiento'),
     description: desc,
     focusArea:'Full Body', estimatedKcal:0,
     warmup:warm, exercises:main, cardio:cardio, cooldown:cool,
-    coachNote: plan.note||'', _source:'offline-engine', _plan:plan, isRest:isRest, _baselineOnly:baselineOnly,
+    coachNote:'', _source:'offline-engine', _plan:plan, isRest:isRest, _blocked:!!plan.blocked, _baselineOnly:baselineOnly,
   };
 }
 
@@ -5837,11 +5856,18 @@ function _gradeEnum(g){ return (_GRADE_ENUM.indexOf(g)>=0) ? g : '?'; }
 function _gradeClassOf(g){ return {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[_gradeEnum(g)]||'score-c'; }
 function _reviewSummaryOf(review){
   if(!review) return '';
-  if(typeof review.summary==='string' && review.summary) return review.summary;
-  // derive from validated messageIds via local text (never a raw model string)
+  // F01: the displayed summary is ALWAYS re-derived from validated messageIds via LOCAL
+  // text. A stored `review.summary` (which, on a legacy or restored record, could be raw
+  // model free text) is NEVER rendered as coaching — it is inert data.
   var L=_dayReviewLib();
-  if(L && Array.isArray(review.messageIds)) return review.messageIds.map(function(id){return L.reviewMessageText(id);}).filter(Boolean).join(' ');
-  return '';
+  if(L && Array.isArray(review.messageIds)){
+    var allow=L.REVIEW_MESSAGE_IDS||[];
+    var txt=review.messageIds.filter(function(id){return allow.indexOf(id)>=0;})
+      .map(function(id){return L.reviewMessageText(id);}).filter(Boolean).join(' ');
+    if(txt) return txt;
+  }
+  // No usable ids (truly legacy record) → neutral placeholder, never the stored prose.
+  return 'Resumen del día no disponible.';
 }
 // Build the day-score card as a DOM node. Only local text reaches the DOM.
 function _reviewCardNode(review, opts){
@@ -5856,15 +5882,23 @@ function _reviewCardNode(review, opts){
   title.textContent=(opts.titlePrefix||'')+_reviewSummaryOf(review);  // local text, textContent
   info.appendChild(title);
   header.appendChild(circle); header.appendChild(info); card.appendChild(header);
-  var badges=(review&&review.badges)||[];
-  if(badges.length){
+  // F01: badge labels are re-derived from validated badge IDs via LOCAL text. A stored
+  // `badge.text` (legacy/restored) is never rendered. Accept ids from either review.badgeIds
+  // or the id field of review.badges; ignore any text the record carries.
+  var L2=_dayReviewLib();
+  var allowB=(L2&&L2.REVIEW_BADGE_IDS)||[];
+  var ids=[];
+  if(review&&Array.isArray(review.badgeIds)) ids=review.badgeIds.slice();
+  else if(review&&Array.isArray(review.badges)) ids=review.badges.map(function(b){return b&&b.id;});
+  ids=ids.filter(function(id){return allowB.indexOf(id)>=0;});
+  if(ids.length){
     var wrap=document.createElement('div'); wrap.className='dsc-badges';
-    badges.forEach(function(b){
+    ids.forEach(function(id){
       var span=document.createElement('span'); span.className='dsc-badge b-neutral';
-      span.textContent=(b&&typeof b.text==='string')?b.text:'';   // local badge text only
-      wrap.appendChild(span);
+      span.textContent=(L2&&L2.reviewBadgeText)?L2.reviewBadgeText(id):'';   // local only
+      if(span.textContent){ wrap.appendChild(span); }
     });
-    card.appendChild(wrap);
+    if(wrap.childNodes.length) card.appendChild(wrap);
   }
   return card;
 }

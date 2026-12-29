@@ -184,6 +184,11 @@ function semanticErrors(plan, req) {
     return errors;
   }
   if (!blocks) { errors.push('blocks must be an array'); return errors; }
+  // F02: a TRAINING plan is invalid when the current request state says today is rest or
+  // carries an unresolved confirmed restriction — the fail-closed gate relies on this so a
+  // plan generated earlier cannot be started after the state changed.
+  if (req.restDay) errors.push('rest day: a training plan cannot be started today');
+  if (hasUnresolvedRestriction(req.confirmedRestrictions)) errors.push('unresolved confirmed restriction blocks training');
   if (!blocks.length) errors.push('training plan has no blocks');
   if (blocks.length > MAX_BLOCKS) errors.push('too many blocks');
 
@@ -243,7 +248,10 @@ function semanticErrors(plan, req) {
 /** Drop invalid blocks, clamp numbers, strip forbidden/unknown fields, ensure a
  *  cardio work block and at least one work block. Returns a plan-shaped object. */
 export function repairAiPlan(raw, req) {
-  if (raw && raw.type === PlanType.REST) return { type: PlanType.REST, blocks: [], note: strText(raw.note) };
+  // F01: the model's free-text `note` is NEVER carried into a plan — it has no clinical or
+  // coaching authority and is discarded unconditionally here (and in coerce). Notes shown to
+  // the user are fixed local strings chosen by the app, never model text.
+  if (raw && raw.type === PlanType.REST) return { type: PlanType.REST, blocks: [], note: '' };
   const policy = { requireConfirmed: req.policy.requireConfirmed, requireAvailable: true };
   const okRestriction = restrictionFilter(req.confirmedRestrictions);
   const out = [];
@@ -262,16 +270,16 @@ export function repairAiPlan(raw, req) {
     }
     if (out.length >= MAX_BLOCKS) break;
   }
-  const plan = { type: PlanType.TRAINING, blocks: out, note: strText(raw?.note) };
+  const plan = { type: PlanType.TRAINING, blocks: out, note: '' };
   // Ensure there is a work block and the mandatory cardio work block.
   if (!plan.blocks.some(b => b.phase === Phase.WORK)) {
     // nothing usable from the AI → signal caller to fall back to local
-    return { type: PlanType.TRAINING, blocks: [], note: plan.note };
+    return { type: PlanType.TRAINING, blocks: [], note: '' };
   }
   if (!hasCardioWorkBlock(plan)) {
     const { cardio } = eligiblePools(req);
     const pick = pickCardio(cardio, req, okRestriction);
-    if (!pick) return { type: PlanType.TRAINING, blocks: [], note: plan.note };  // no safe cardio → caller falls back to local/rest
+    if (!pick) return { type: PlanType.TRAINING, blocks: [], note: '' };  // no safe cardio → caller falls back to local/rest
     plan.blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: pick.exercise.exerciseId, instanceId: pick.instanceId, durationSec: 600 }));
   }
   return plan;
@@ -284,6 +292,12 @@ export function repairAiPlan(raw, req) {
  * a plan that passes validateAiPlan, with provenance ai|local and a `repaired` flag.
  */
 export function planSession(req, aiRaw = null) {
+  // F02: the deterministic engine decides rest/blocked FIRST — before the model is consulted
+  // or trusted. An explicit rest day, or a confirmed restriction with no authorized
+  // structured meaning (which we must NOT guess around), resolves to rest/blocked no matter
+  // what the model returned.
+  const pre = evaluateRestOrBlocked(req);
+  if (pre) return pre;
   if (aiRaw != null) {
     const v = validateAiPlan(aiRaw, req);
     if (v.valid) {
@@ -313,13 +327,50 @@ export function planSession(req, aiRaw = null) {
   return { plan: local, provenance: Provenance.LOCAL, repaired: aiRaw != null, blocked: false, errors };
 }
 
+// F02: a confirmed restriction is UNRESOLVED when it carries a free-text label but no
+// authorized structured meaning (no excludeExerciseIds / excludePatterns) and has not been
+// explicitly acknowledged/resolved. We never translate medical free text into exercise bans,
+// so an unresolved restriction blocks the session rather than being silently ignored.
+export function isRestrictionUnresolved(r) {
+  if (r == null) return false;
+  if (typeof r === 'string') return r.trim().length > 0;
+  if (typeof r === 'object') {
+    if (r.resolved === true || r.acknowledged === true) return false;
+    const structured = (Array.isArray(r.excludeExerciseIds) && r.excludeExerciseIds.length > 0)
+      || (Array.isArray(r.excludePatterns) && r.excludePatterns.length > 0);
+    if (structured) return false;
+    return !!(r.rawLabel && String(r.rawLabel).trim().length > 0);
+  }
+  return false;
+}
+export function hasUnresolvedRestriction(list) { return (list || []).some(isRestrictionUnresolved); }
+
+// Deterministic rest/blocked decision taken BEFORE any AI is consulted. Returns a
+// planSession-shaped result when the day is rest or must be blocked, else null.
+function evaluateRestOrBlocked(req) {
+  const restMsg = 'Hoy es un día de descanso según tu plan. No hay sesión que iniciar.';
+  const blockMsg = 'Tienes una restricción confirmada que debe revisarse antes de entrenar. No puedo proponer actividad hasta resolverla.';
+  if (req.restDay) {
+    const rest = makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: restMsg });
+    rest.rest = true;
+    return { plan: rest, provenance: Provenance.LOCAL, repaired: false, blocked: false, rest: true, errors: [] };
+  }
+  if (hasUnresolvedRestriction(req.confirmedRestrictions)) {
+    const blocked = makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.REST, blocks: [], requestHash: requestFingerprint(req), note: blockMsg });
+    blocked.blocked = true;
+    blocked.unresolvedRestriction = true;
+    return { plan: blocked, provenance: Provenance.LOCAL, repaired: false, blocked: true, unresolvedRestriction: true, errors: ['unresolved confirmed restriction'] };
+  }
+  return null;
+}
+
 function coerce(raw, req, provenance, repaired) {
   const type = raw.type === PlanType.REST ? PlanType.REST : PlanType.TRAINING;
   const blocks = (raw.blocks || []).map(b => {
     const ex = getExercise(b.exerciseId);
     return makeBlock({ phase: b.phase, exerciseId: b.exerciseId, instanceId: validInstance(b.instanceId, req), sets: b.sets ?? null, reps: b.reps ?? null, durationSec: b.durationSec ?? null, restSec: b.restSec ?? null });
   });
-  const plan = makePlan({ mode: req.mode, locationId: req.locationId, provenance, type, blocks, requestHash: requestFingerprint(req), note: strText(raw.note) });
+  const plan = makePlan({ mode: req.mode, locationId: req.locationId, provenance, type, blocks, requestHash: requestFingerprint(req), note: '' });
   plan.repaired = !!repaired;
   return plan;
 }

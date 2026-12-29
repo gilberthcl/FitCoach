@@ -202,17 +202,51 @@ test('B02: fingerprint includes structured restrictions and is order-independent
   assert.equal(requestFingerprint(r2), requestFingerprint(r2reordered), 'same set, different order → same key');
 });
 
-// B02/INV-06: a free-text-only restriction (no structured excludes) must NOT silently
-// turn into a clinical exercise ban — it excludes nothing automatically — yet it still
-// enters the request and the engine still returns a valid, cardio-bearing plan.
-test('B02: free-text-only restriction bans nothing automatically but is in the request', () => {
+// F02/INV-05: a confirmed free-text restriction with NO authorized structured meaning is
+// UNRESOLVED — the engine must NOT guess that gentle activity is safe, so it blocks the
+// session (fail-closed) instead of handing back a training plan. (Supersedes the earlier
+// B02 test that expected a free-text restriction to still permit training.)
+test('F02: an unresolved free-text restriction blocks the session (no training)', () => {
   const req = makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 30, policy: DEV,
-    confirmedRestrictions: [{ rawLabel: 'molestia lumbar ocasional', excludeExerciseIds: [], excludePatterns: [] }] });
-  assert.equal(req.confirmedRestrictions.length, 1);
+    confirmedRestrictions: [{ rawLabel: 'no physical activity', excludeExerciseIds: [], excludePatterns: [] }] });
   const r = planSession(req, null);
-  assert.equal(r.plan.type, PlanType.TRAINING);
-  assert.equal(validatePlan(r.plan, req).valid, true);
-  assert.ok(hasCardioWorkBlock(r.plan), 'still has the mandatory cardio block');
+  assert.equal(r.plan.type, PlanType.REST, 'unresolved restriction → rest/blocked, not training');
+  assert.equal(r.blocked, true);
+  assert.equal(r.unresolvedRestriction, true);
+  // and a training plan cannot pass validation against that state (fail-closed gate)
+  const training = { type: PlanType.TRAINING, mode: Mode.CALISTHENICS, blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'march_in_place', durationSec: 600 },
+  ] };
+  assert.equal(validatePlan(training, req).valid, false);
+});
+
+// F02: a restriction that IS resolved (structured excludes, or explicitly acknowledged)
+// does NOT block — it is applied/allowed and a valid cardio-bearing plan is produced.
+test('F02: a resolved restriction does not block and is honored', () => {
+  const structured = makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 30, policy: DEV,
+    confirmedRestrictions: [{ rawLabel: 'no leg press', excludeExerciseIds: ['leg_press'] }] });
+  const r1 = planSession(structured, null);
+  assert.equal(r1.plan.type, PlanType.TRAINING);
+  assert.ok(hasCardioWorkBlock(r1.plan));
+  const acknowledged = makeRequest({ mode: Mode.CALISTHENICS, timeBudgetMin: 30, policy: DEV,
+    confirmedRestrictions: [{ rawLabel: 'leve molestia, autorizado a entrenar', resolved: true }] });
+  const r2 = planSession(acknowledged, null);
+  assert.equal(r2.plan.type, PlanType.TRAINING);
+});
+
+// F02: an explicit rest day resolves to rest BEFORE any AI is consulted, regardless of the
+// (valid) AI plan handed in.
+test('F02: restDay yields rest even with a valid AI training plan', () => {
+  const req = makeRequest({ mode: Mode.CALISTHENICS, restDay: true, policy: DEV });
+  const aiTraining = { type: 'training', blocks: [
+    { phase: Phase.WARMUP, exerciseId: 'march_in_place', durationSec: 120 },
+    { phase: Phase.WORK, exerciseId: 'march_in_place', durationSec: 600 },
+  ] };
+  const r = planSession(req, aiTraining);
+  assert.equal(r.plan.type, PlanType.REST);
+  assert.equal(r.rest, true);
+  assert.equal((r.plan.blocks || []).length, 0);
 });
 
 // ── Floor-content exemption (G2-UX): a baseline session is programmable even before

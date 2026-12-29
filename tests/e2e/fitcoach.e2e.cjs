@@ -233,7 +233,9 @@ async function main() {
       const now = new Date().toISOString();
       await fc2.repo.upsert([
         { id: 'obs_bw', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: now, data: { metric: 'body_weight', rawLabel: 'Peso', originalValue: 86, originalUnit: 'kg', canonical: { value: 86, unit: 'kg' }, measuredAt: '2025-12-01', method: 'BIA' } },
-        { id: 'obs_rx', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: now, data: { metric: 'restriction', isRestriction: true, rawLabel: 'Evitar impacto en rodilla derecha', originalValue: 'evitar impacto', originalUnit: '' } },
+        // F02: a confirmed restriction must be explicitly acknowledged/resolved before it
+        // stops blocking the session; once resolved it is still sent to the AI as context.
+        { id: 'obs_rx', kind: 'observation', schemaVersion: 2, source: 'import', date: '2025-12-01', recordedAt: now, confirmedAt: now, data: { metric: 'restriction', isRestriction: true, resolved: true, rawLabel: 'Evitar impacto en rodilla derecha', originalValue: 'evitar impacto', originalUnit: '' } },
         { id: 'glp1_ep_1', kind: 'glp1_episode', schemaVersion: 2, source: 'manual', date: '2025-11-15', recordedAt: now, data: { startDate: '2025-11-15', medicationName: 'semaglutida', durationWeeks: 16 } }
       ]);
       // Capture the REAL outbound AI request body.
@@ -743,13 +745,20 @@ async function main() {
       await new Promise(r => setTimeout(r, 30));
       var card = document.getElementById('day-score-card');
       var html = card ? card.innerHTML : '';
+      // F01: render a VALID review too — only whitelisted badge IDs render, with LOCAL text.
+      window.renderDayScore({ grade: 'B', messageIds: ['hydration_good'], badgeIds: ['hydration'], badges: [{ id: 'hydration', text: 'IGNORED_STORED_TEXT' }] });
+      await new Promise(r => setTimeout(r, 30));
+      var html2 = card ? card.innerHTML : '';
       return {
         redactedTop: redactedTop, redactedDeep: redactedDeep, keptSafe: keptSafe,
         m06NoPlaintextKey: m06NoPlaintextKey, m06LoadNoKey: m06LoadNoKey, m06NoKeyAnywhere: m06NoKeyAnywhere,
         noXss: !window.__XSS__,
         noInjectedImg: !card.querySelector('img') && !card.querySelector('script') && !card.querySelector('svg'),
         noDeficitText: html.indexOf('Balance') < 0 && html.toLowerCase().indexOf('déficit') < 0 && html.indexOf('kcal in') < 0,
-        badgeSafe: html.indexOf('<script>') < 0 && /b-(green|amber|red|neutral|blue)/.test(html)
+        // malicious badge text/type never rendered; the unknown-id badge produces no node
+        badgeSafe: html.indexOf('<script>') < 0 && html.indexOf('<b>x') < 0 && !/onerror|onload/.test(html),
+        // a valid badge id renders with the neutral class and LOCAL text (not the stored text)
+        validBadge: /b-neutral/.test(html2) && html2.indexOf('Hidrataci') >= 0 && html2.indexOf('IGNORED_STORED_TEXT') < 0
       };
     });
     const leaked = consoleDump.some(t => t.indexOf('sk-ant-SHOULD-NEVER-APPEAR') >= 0);
@@ -758,7 +767,8 @@ async function main() {
     check('H02: _redactSensitive preserves non-secret fields', r.keptSafe);
     check('H02: api key never reaches the console', leaked === false);
     check('H08: AI summary/coach text cannot execute or inject nodes', r.noXss && r.noInjectedImg);
-    check('H08: AI badge type is coerced to a safe class', r.badgeSafe);
+    check('H08/F01: malicious badge text/type renders no node and no script', r.badgeSafe);
+  check('F01: a valid badge id renders neutral + LOCAL text (stored text ignored)', r.validBadge);
     check('H05: day-score card shows no calorie-balance/deficit framing', r.noDeficitText);
     check('M06: a profile apiKey is never written to localStorage in plaintext', r.m06NoPlaintextKey);
     check('M06: load(profile) never surfaces the apiKey', r.m06LoadNoKey);
@@ -1135,6 +1145,79 @@ async function main() {
     });
     check('B04: a tap with no tracked progress does not count as a session', rC.complete === false && rC.total === 5);
     check('B04: no fabricated duration or effort when nothing was tracked', rC.dur === null && rC.resist === null);
+    await ctx.close();
+  }
+
+  // ── Scenario 29: FC21-F01 — AI free text never becomes coaching authority, in the plan
+  //    path AND in historical/restored day reviews. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', minutesPerSession: 30 })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      const DIRECTIVE = 'AUDIT_CLINICAL_DIRECTIVE_take_2_pills';
+      const req = window.buildSessionRequestFromProfile({});
+      // a VALID AI training plan that smuggles a free-text note, and a rest variant
+      const aiTraining = { type: 'training', note: DIRECTIVE, blocks: [
+        { phase: 'warmup', exerciseId: 'march_in_place', durationSec: 120 },
+        { phase: 'work', exerciseId: 'march_in_place', durationSec: 600 },
+      ] };
+      const outT = t.planner.planSession(req, aiTraining);
+      const woT = window.planToLegacyWorkout(outT.plan);
+      const outR = t.planner.planSession(req, { type: 'rest', note: DIRECTIVE, blocks: [] });
+      const woR = window.planToLegacyWorkout(outR.plan);
+      const planHasDirective = JSON.stringify(outT.plan).includes(DIRECTIVE) || JSON.stringify(outR.plan).includes(DIRECTIVE);
+      const wrapperHasDirective = JSON.stringify(woT).includes(DIRECTIVE) || JSON.stringify(woR).includes(DIRECTIVE);
+      // historical/restored day review carrying raw model prose + badge text
+      const card = document.getElementById('day-score-card') || (function(){ const d=document.createElement('div'); d.id='day-score-card'; document.body.appendChild(d); return d; })();
+      window.renderDayScore({ grade: 'B', summary: DIRECTIVE + ' <b>eat less</b>', coach_message: DIRECTIVE, badges: [{ id: 'hydration', text: DIRECTIVE }], messageIds: ['hydration_good'], badgeIds: ['hydration'] });
+      await new Promise((res) => setTimeout(res, 30));
+      const cardText = card.textContent || '';
+      return {
+        planHasDirective, wrapperHasDirective,
+        coachNoteEmpty: (woT.coachNote === '' && woR.coachNote === ''),
+        reviewShowsDirective: cardText.includes(DIRECTIVE),
+        reviewShowsLocal: cardText.indexOf('Hidrataci') >= 0 || cardText.indexOf('hidrataci') >= 0,
+      };
+    });
+    check('F01: AI free-text note never reaches the coerced plan', r.planHasDirective === false);
+    check('F01: AI free-text note never reaches the player wrapper (coachNote empty)', r.wrapperHasDirective === false && r.coachNoteEmpty === true);
+    check('F01: a historical review never renders stored prose/badge text', r.reviewShowsDirective === false);
+    check('F01: the review still renders LOCAL text from its ids', r.reviewShowsLocal === true);
+    await ctx.close();
+  }
+
+  // ── Scenario 30: FC21-F02 — rest/restrictions are binding and the start gate fails
+  //    closed when the state changed since generation. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '', minutesPerSession: 30 })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      // generate a valid training workout while the state is clean
+      const wo = window.planToLegacyWorkout(t.planner.planSession(window.buildSessionRequestFromProfile({}), null).plan);
+      window.currentWorkout = wo;
+      const gateClean = window._revalidateWorkoutPlan(wo); // should be ok
+      // now the user marks today a rest day → the SAME workout must fail the gate
+      window.store('daylog_' + window.todayDateKey(), { dateKey: window.todayDateKey(), restDay: true });
+      const gateRest = window._revalidateWorkoutPlan(wo);
+      window.store('daylog_' + window.todayDateKey(), { dateKey: window.todayDateKey() }); // clear rest
+      // now add an UNRESOLVED confirmed restriction → the SAME workout must fail the gate
+      await window.fc2.repo.upsert([{ id: 'obs_rx2', kind: 'observation', schemaVersion: 2, source: 'manual', date: '2026-01-01', recordedAt: new Date().toISOString(), confirmedAt: new Date().toISOString(), data: { metric: 'restriction', isRestriction: true, rawLabel: 'no physical activity' } }]);
+      const gateRx = window._revalidateWorkoutPlan(wo);
+      return { gateCleanOk: gateClean.ok === true, gateRestBlocked: gateRest.ok === false, gateRxBlocked: gateRx.ok === false };
+    });
+    check('F02: a clean state passes the start gate', r.gateCleanOk === true);
+    check('F02: switching today to a rest day fails the start gate (no stale start)', r.gateRestBlocked === true);
+    check('F02: an unresolved confirmed restriction fails the start gate', r.gateRxBlocked === true);
     await ctx.close();
   }
 

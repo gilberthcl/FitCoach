@@ -162,6 +162,9 @@ export function buildDayReview(dayData, aiSelection = null) {
 /** Local message text for a validated messageId (never model text). */
 export function reviewMessageText(id) { return MESSAGE_TEXT[id] || ''; }
 
+/** Local badge text for a validated badgeId (never model/stored text). */
+export function reviewBadgeText(id) { return BADGE_TEXT[id] || ''; }
+
 /** A safe neutral review used on any AI failure (never an "approved"/success state). */
 export function neutralDayReview(dayData) {
   const r = buildDayReview(dayData, null);
