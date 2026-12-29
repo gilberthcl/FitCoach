@@ -2872,14 +2872,20 @@ async function _restoreBundle(bundle){
     //     Repository.commit writes the whole snapshot or nothing (rollback on error).
     await _securePersistQueue;   // drain any in-flight secure writes first
     await fc2.repo.commit(function(draft){
-      Object.keys(draft.records).forEach(function(id){ if(id.indexOf('kv_')===0) delete draft.records[id]; });
+      // FC21-F05(3): a restore MERGES — it overwrites the keys the backup carries and PRESERVES
+      // existing keys the backup does not mention. The previous "delete every kv_ then write"
+      // made a partial-but-valid backup (e.g. a profile-only copy) silently WIPE the user's
+      // sessions and daylogs. Canonical records are likewise merged, never bulk-deleted.
       kvEntries.forEach(function(e){ draft.records['kv_'+e.k]=_kvRecord(e.k, e.v); });
       canonRecs.forEach(function(r){ draft.records[r.id]=r; });
     });
-    // Only AFTER a successful commit do we drop superseded plaintext.
-    for(var j=localStorage.length-1;j>=0;j--){ var k2=localStorage.key(j); if(!k2||k2.indexOf('fc_')!==0) continue; var kk2=k2.slice(3); if(_isTransient(kk2)||kk2==='apikey_backup') continue; try{ localStorage.removeItem(k2); }catch(e){} }
-    // Refresh the in-memory cache from what we just persisted.
-    var nc={}; kvEntries.forEach(function(e){ nc[e.k]=e.v; }); _secureCache=nc;
+    // Only AFTER a successful commit do we drop superseded plaintext — and ONLY for the keys we
+    // actually wrote, so a plaintext key the backup did not include is never deleted (no loss).
+    var _written={}; kvEntries.forEach(function(e){ _written[e.k]=1; });
+    for(var j=localStorage.length-1;j>=0;j--){ var k2=localStorage.key(j); if(!k2||k2.indexOf('fc_')!==0) continue; var kk2=k2.slice(3); if(_isTransient(kk2)||kk2==='apikey_backup') continue; if(!_written[kk2]) continue; try{ localStorage.removeItem(k2); }catch(e){} }
+    // Merge the in-memory cache: keep existing entries, overlay what we just wrote.
+    if(!_secureCache || typeof _secureCache!=='object') _secureCache={};
+    kvEntries.forEach(function(e){ _secureCache[e.k]=e.v; });
   } else {
     // 3b) FC21-F05: NO secure backing. A plaintext-only restore cannot be made atomic — a
     //     delete-then-write against localStorage can lose the originals if a later write
@@ -3010,17 +3016,24 @@ function initHome(){
   // FC21-F01(2): rebuild cached wrappers from their canonical plans before any use/render.
   var selectedFresh = (todayWO && isSameDay(todayWO.generatedAt, new Date().toISOString())) ? _rehydrateWorkout(todayWO) : null;
   var optionsFresh  = (todayWOs && isSameDay(todayWOs.generatedAt, new Date().toISOString())) ? _rehydrateWorkoutList(todayWOs) : null;
+  // FC21-F01(4): a cached routine may only be presented as a STARTABLE "ready" session if its
+  // canonical plan ALSO still validates against the CURRENT state — not a rest/blocked day now,
+  // equipment/restrictions unchanged. Reconstructing the text is not enough; a stale training
+  // routine must not be shown as ready just because it was generated earlier today. A completed
+  // record is exempt (it is history to display, not a routine to start).
+  var completedToday = selectedFresh && todayWO.completedAt && isSameDay(todayWO.completedAt, new Date().toISOString());
+  if(selectedFresh && !completedToday && !_cachedRoutineStartable(selectedFresh)) selectedFresh = null;
+  if(optionsFresh){ optionsFresh = optionsFresh.filter(_cachedRoutineStartable); if(!optionsFresh.length) optionsFresh = null; }
   var hasOptions  = !!optionsFresh;
-  var hasSelected = !!selectedFresh;
+  var hasSelected = !!(selectedFresh || completedToday);
   var btn = document.getElementById('today-start-btn');
-  if(hasSelected){
+  if(completedToday){
+    currentWorkout = _rehydrateWorkout(todayWO);
+    showTodayCompleted();
+  } else if(hasSelected){
     // keep completion bookkeeping from the stored wrapper, but render only rebuilt local text
     currentWorkout = selectedFresh;
-    if(todayWO.completedAt && isSameDay(todayWO.completedAt, new Date().toISOString())){
-      showTodayCompleted();
-    } else {
-      showTodayReady();
-    }
+    showTodayReady();
   } else if(hasOptions){
     var tg=document.getElementById('today-tag'); if(tg){ tg.textContent='Listas'; tg.className='tag neutral'; }
     if(document.getElementById('today-eyebrow')) document.getElementById('today-eyebrow').textContent='Generadas por Claude';
@@ -3932,6 +3945,26 @@ function _rehydrateWorkoutList(cached){
   var out=[];
   for(var i=0;i<cached.workouts.length;i++){ var r=_rehydrateWorkout(cached.workouts[i]); if(!r) return null; out.push(r); }
   return out;
+}
+// FC21-F01(4): a cached routine may be PRESENTED (as ready / in the picker) only if its
+// canonical plan still fits the CURRENT state. A training routine must re-validate against the
+// live request (equipment, restrictions, bounds, mandatory cardio) AND today must not have
+// become a rest/blocked day. A rest wrapper is presentable only if today is genuinely rest now.
+// This closes the gap where reconstructing a cache's TEXT was not paired with re-validating its
+// applicability — a stale training routine could still be shown as "ready".
+function _cachedRoutineStartable(wo){
+  if(!wo || !wo._plan || typeof wo._plan!=='object') return false;
+  var plan=wo._plan;
+  try{
+    var t=_trainingLib(); if(!t || !t.planner) return false;
+    var req=buildSessionRequestFromProfile({}); if(!req) return false;
+    if(plan.type==='rest' || wo.isRest){
+      var cur=t.planner.planSession(req, null);
+      return !!(cur && cur.plan && (cur.plan.type==='rest' || cur.blocked));
+    }
+    var chk=_revalidateWorkoutPlan(wo);
+    return !!(chk && chk.ok);
+  }catch(e){ return false; }
 }
 
 async function generateOfflineWorkout(opts){

@@ -1579,6 +1579,69 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 41: FC21-F01(4) — a cached routine is only presentable as "ready" if its plan
+  //    still fits the CURRENT state. A training routine on a now-rest day is NOT startable; a
+  //    valid one is; a rest wrapper is presentable only when today is genuinely rest. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'U', onboardingComplete: true, apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(() => {
+      const t = window.fc2.lib.training;
+      const key = window.todayDateKey();
+      // a valid TRAINING routine for a normal (non-rest) day
+      try { window.store('daylog_' + key, { dateKey: key }); } catch (e) {}
+      const train = window.planToLegacyWorkout(t.planner.planSession(window.buildSessionRequestFromProfile({}), null).plan);
+      const trainStartableNormal = window._cachedRoutineStartable(train);
+      // now today becomes a REST day (persisted) — the SAME training routine must not be startable
+      window.store('daylog_' + key, { rest_day: true });
+      const trainStartableOnRest = window._cachedRoutineStartable(train);
+      // a rest wrapper IS presentable while today is rest
+      const restReq = window.buildSessionRequestFromProfile({ restDay: true });
+      const restWo = window.planToLegacyWorkout(t.planner.planSession(restReq, null).plan);
+      const restPresentableOnRest = window._cachedRoutineStartable(restWo);
+      // a wrapper with no canonical plan is never startable
+      const noPlan = window._cachedRoutineStartable({ title: 'x' });
+      window.store('daylog_' + key, { dateKey: key }); // reset
+      return { trainStartableNormal, trainStartableOnRest, restPresentableOnRest, noPlan };
+    });
+    check('F01(4): a valid training routine is startable on a normal day', r.trainStartableNormal === true);
+    check('F01(4): the SAME training routine is NOT startable once today becomes a rest day', r.trainStartableOnRest === false);
+    check('F01(4): a rest wrapper is presentable while today is genuinely rest', r.restPresentableOnRest === true);
+    check('F01(4): a wrapper with no canonical plan is never startable', r.noPlan === false);
+    await ctx.close();
+  }
+
+  // ── Scenario 42: FC21-F05(3) — a PARTIAL but valid backup (profile only) merges: it updates
+  //    the profile but PRESERVES existing sessions/daylogs the backup does not mention. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Original', onboardingComplete: true })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      window.store('profile', { name: 'Original', onboardingComplete: true });
+      window.store('sessions', [{ date: '2026-12-01', title: 'A' }, { date: '2026-12-02', title: 'B' }]);
+      window.store('daylog_2026-12-01', { dateKey: '2026-12-01', sleep_score: 7 });
+      const before = { sessions: (window.load('sessions', []) || []).length, daylog: !!window.load('daylog_2026-12-01', null) };
+      let threw = false;
+      try { await window._restoreBundle({ appName: 'FitCoach', bundleVersion: 3, legacy: { fc_profile: JSON.stringify({ name: 'Restored', onboardingComplete: true }) } }); }
+      catch (e) { threw = true; }
+      const after = { name: window.load('profile', {}).name, sessions: (window.load('sessions', []) || []).length, daylog: !!window.load('daylog_2026-12-01', null) };
+      return { before, after, threw };
+    });
+    check('F05(3): a partial restore does not throw (it is a valid, accepted restore)', !r.threw);
+    check('F05(3): the profile the backup carries IS applied', r.after.name === 'Restored');
+    check('F05(3): existing sessions the backup did NOT mention are preserved (no wipe)', r.before.sessions === 2 && r.after.sessions === 2);
+    check('F05(3): existing daylogs the backup did NOT mention are preserved (no wipe)', r.before.daylog && r.after.daylog);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
