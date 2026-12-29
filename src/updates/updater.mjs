@@ -7,11 +7,23 @@
 // rode the service worker (absent on native) and never consulted GitHub releases.
 
 export const CHANNELS = Object.freeze(['stable']);           // only stable is offered in-app
+export const SCHEMA_VERSION = 1;                             // L01: the only manifest schema this build understands
 export const ALLOWED_ASSET_HOSTS = Object.freeze([
   'api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com',
 ]);
+// L01: the bearer token is only ever attached to GitHub's own API/web hosts. Release-asset
+// downloads redirect to a signed CDN URL (objects.githubusercontent.com) that already carries
+// its own auth in the query string — sending our token there would leak it, so these hosts
+// are explicitly NOT token-bearing.
+export const TOKEN_HOSTS = Object.freeze(['api.github.com', 'github.com']);
 const HEX64 = /^[0-9a-f]{64}$/i;
 const REQUIRED = ['schemaVersion', 'channel', 'packageId', 'versionName', 'versionCode', 'tag', 'assetName', 'size', 'sha256', 'signingCertSha256', 'minSdk'];
+
+/** L01: may the GitHub token be attached to a request to this URL? Only GitHub's own hosts. */
+export function tokenAllowedForUrl(url) {
+  let u; try { u = new URL(String(url)); } catch { return false; }
+  return u.protocol === 'https:' && TOKEN_HOSTS.includes(u.hostname);
+}
 
 export function latestReleaseEndpoint(owner, repo) {
   return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`;
@@ -29,6 +41,9 @@ export function validateUpdateManifest(m) {
   const errors = [];
   if (!m || typeof m !== 'object' || Array.isArray(m)) return { valid: false, errors: ['manifest not an object'] };
   for (const f of REQUIRED) if (m[f] === undefined || m[f] === null || m[f] === '') errors.push('missing ' + f);
+  // L01: refuse a manifest written for a schema this build does not understand, rather than
+  // mis-reading fields that may have changed meaning.
+  if (m.schemaVersion != null && m.schemaVersion !== SCHEMA_VERSION) errors.push('unsupported schemaVersion: ' + m.schemaVersion + ' (expected ' + SCHEMA_VERSION + ')');
   if (m.channel && !CHANNELS.includes(m.channel)) errors.push('unsupported channel: ' + m.channel);
   if (m.sha256 && !HEX64.test(m.sha256)) errors.push('sha256 must be 64 hex chars');
   if (m.signingCertSha256 && !HEX64.test(String(m.signingCertSha256).replace(/:/g, ''))) errors.push('signingCertSha256 must be a sha256');
@@ -64,7 +79,35 @@ export function parseRelease(release, { manifestAssetName = 'fitcoach-update.jso
   return { ok: true, manifestUrl: manUrl, apkUrl, tag: release.tag_name || null };
 }
 
-export function compareVersionCode(a, b) { return (a | 0) - (b | 0); }
+// L01: safe integer comparison — no bitwise `| 0` (which truncates to 32 bits and would
+// wrap a large versionCode). Non-finite inputs sort as "not newer" so a garbage value can
+// never be read as an upgrade.
+export function compareVersionCode(a, b) {
+  const x = Number(a), y = Number(b);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return Number.isFinite(y) ? -1 : 0;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/**
+ * H07: classify the HTTP response from the releases/latest request BEFORE deciding anything.
+ * A 404 means "no published release" ONLY when the request was authenticated (a token was
+ * sent). On a private repo an UNauthenticated request also returns 404 — that is a
+ * "cannot verify", never "up to date". 401/403 is always an auth error.
+ *
+ * @returns {{action:'proceed'|'no_release'|'error', reason:string}}
+ */
+export function classifyReleaseResponse({ status, hasToken = false } = {}) {
+  const s = Number(status);
+  if (s === 200) return { action: 'proceed', reason: 'ok' };
+  if (s === 401 || s === 403) return { action: 'error', reason: 'update check not authorized (token missing, invalid, or expired)' };
+  if (s === 404) {
+    return hasToken
+      ? { action: 'no_release', reason: 'no published stable release' }
+      : { action: 'error', reason: 'cannot verify updates: this is a private repository and no access token is configured' };
+  }
+  if (s >= 400) return { action: 'error', reason: 'update check failed (HTTP ' + s + ')' };
+  return { action: 'error', reason: 'unexpected update-check status: ' + status };
+}
 
 /**
  * Decide whether to offer an update. Conservative: unknown/mismatched signer or

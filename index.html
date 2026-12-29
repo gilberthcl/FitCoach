@@ -3500,6 +3500,8 @@ function renderProfile(){
   if(toGoalEl) toGoalEl.textContent = kgToGoal!=null ? (kgToGoal.toFixed(1)+' kg hasta tu meta') : '—';
 
   document.getElementById('prof-apikey-input').value = profile.apiKey||'';
+  var utEl=document.getElementById('prof-updater-token-input');
+  if(utEl){ try { utEl.value = (_fc2Ready()&&fc2.lib&&fc2.lib.aiKeys&&fc2.lib.aiKeys.getUpdaterToken) ? (fc2.lib.aiKeys.getUpdaterToken(fc2.repo)||'') : ''; } catch(e){ utEl.value=''; } }
   if(typeof renderTrainingSettings==='function') renderTrainingSettings();
   renderProfileWorkoutDays();
   if(typeof renderNotifSettings==='function') renderNotifSettings();
@@ -5292,6 +5294,22 @@ function saveApiKey(){
   store('profile', profile);
 }
 
+// H07: persist the owner's GitHub update token into the encrypted secrets store (never
+// plaintext, never exported). A debounced save on each keystroke.
+var _updaterTokenTimer=null;
+function saveUpdaterToken(){
+  var el=document.getElementById('prof-updater-token-input'); if(!el) return;
+  var val=el.value.trim();
+  if(_updaterTokenTimer) clearTimeout(_updaterTokenTimer);
+  _updaterTokenTimer=setTimeout(function(){
+    try {
+      if(!(_fc2Ready() && fc2.lib && fc2.lib.aiKeys)) { showToast('Almacenamiento seguro no disponible.'); return; }
+      if(val) fc2.lib.aiKeys.setUpdaterToken(fc2.repo, val);
+      else if(fc2.lib.aiKeys.clearUpdaterToken) fc2.lib.aiKeys.clearUpdaterToken(fc2.repo);
+    } catch(e){ console.warn('saveUpdaterToken', e&&e.message); }
+  }, 400);
+}
+
 function resetApp(){
   if(confirm('¿Seguro que quieres borrar todos tus datos? Esta acción no se puede deshacer.')){
     if(confirm('¿Estás completamente seguro?')){
@@ -6870,6 +6888,8 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
     <div class="section">
       <div class="section-head"><h2>Actualizaciones</h2></div>
       <div class="detail-row"><span class="secondary">Versión instalada</span><span class="caption" id="app-version">—</span></div>
+      <div class="field" style="margin-top:10px"><label>Token de actualización (GitHub)</label><input type="password" class="input" id="prof-updater-token-input" placeholder="ghp_… / github_pat_…" oninput="saveUpdaterToken()" autocomplete="off"></div>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:4px">Solo el propietario. Necesario porque el repositorio de versiones es privado. Se guarda cifrado y nunca se exporta ni se envía a otro host que no sea GitHub.</p>
       <button class="btn btn-secondary btn-block" style="margin-top:10px" onclick="checkForUpdate()">Buscar actualizaciones</button>
     </div>
 
@@ -7456,18 +7476,26 @@ async function _nativeCheckForUpdate(plugin, U){
   var installed, rel;
   try { installed = await plugin.getInstalledInfo(); }
   catch(e){ toast('No se pudo leer la versión instalada.'); return; }
-  try { rel = await plugin.fetchText({ url: U.latestReleaseEndpoint(UPDATE_OWNER, UPDATE_REPO) }); }
+  // H07: the release repo is PRIVATE. Read the owner-provided GitHub token from the
+  // encrypted store and send it with the GitHub-API request. Without it, GitHub returns
+  // 404 for a private repo — which must NOT be mistaken for "no update".
+  var token = null;
+  try { token = (fc2.lib.aiKeys.getUpdaterToken && fc2.lib.aiKeys.getUpdaterToken(fc2.repo)) || null; } catch(e){}
+  var hasToken = !!token;
+  try { rel = await plugin.fetchText({ url: U.latestReleaseEndpoint(UPDATE_OWNER, UPDATE_REPO), token: token }); }
   catch(e){ toast('Sin conexión para buscar actualizaciones.'); return; }   // error, NOT "up to date"
-  if(rel.status === 404){ toast('✓ No hay una versión más reciente publicada.'); return; }
-  if(rel.status >= 400){ toast('No se pudo consultar las versiones ('+rel.status+').'); return; }
+  // H07: classify the status BEFORE trusting it. A 404 is "no release" only when authenticated.
+  var cls = U.classifyReleaseResponse({ status: rel.status, hasToken: hasToken });
+  if(cls.action === 'no_release'){ toast('✓ No hay una versión más reciente publicada.'); return; }
+  if(cls.action === 'error'){ toast('No se pudo verificar actualizaciones: '+cls.reason); return; }
   var parsed;
   try { parsed = U.parseRelease(JSON.parse(rel.body)); } catch(e){ parsed = { ok:false, reason:'respuesta no válida' }; }
   if(!parsed.ok){ toast('Publicación de versión no utilizable: '+parsed.reason); return; }
   var man;
-  try { var mr = await plugin.fetchText({ url: parsed.manifestUrl }); man = JSON.parse(mr.body); }
+  try { var mr = await plugin.fetchText({ url: parsed.manifestUrl, token: token }); man = JSON.parse(mr.body); }
   catch(e){ toast('No se pudo leer el manifiesto de actualización.'); return; }
   var decision = U.decideUpdate({
-    installed: { packageId: installed.packageId, versionCode: installed.versionCode },
+    installed: { packageId: installed.packageId, versionCode: installed.versionCode, signerSha256: installed.signerSha256 },
     manifest: man, platformSdk: installed.sdkInt,
   });
   if(decision.action === 'up_to_date'){ toast('✓ Ya tienes la última versión ('+installed.versionName+').'); return; }
@@ -7477,12 +7505,20 @@ async function _nativeCheckForUpdate(plugin, U){
   // action === 'update'
   toast('Descargando '+man.versionName+'...');
   var dl;
-  try { dl = await plugin.download({ url: parsed.apkUrl, sha256: man.sha256 }); }
+  try { dl = await plugin.download({ url: parsed.apkUrl, sha256: man.sha256, token: token }); }
   catch(e){ toast('Descarga fallida o verificación SHA-256 incorrecta.'); return; }
   try {
     var ci = await plugin.canInstall();
     if(!ci.canInstall){ toast('Permite "instalar apps desconocidas" para FitCoach y vuelve a intentarlo.'); await plugin.openInstallSettings(); return; }
-    await plugin.requestInstall({ path: dl.path });   // OS shows the install prompt + verifies signature
+    // H06: verify the DOWNLOADED apk's package id, versionCode and signing certificate
+    // against the manifest BEFORE handing it to the OS installer — never prompt the user to
+    // install a wrong-package or wrong-signer build.
+    await plugin.requestInstall({
+      path: dl.path,
+      expectPackageId: man.packageId,
+      expectVersionCode: man.versionCode,
+      expectSignerSha256: man.signingCertSha256,
+    });
   } catch(e){ toast('No se pudo iniciar la instalación: '+(e&&e.message||e)); }
 }
 

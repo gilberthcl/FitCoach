@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   latestReleaseEndpoint, hostAllowed, validateUpdateManifest, safeNotes,
   parseRelease, compareVersionCode, decideUpdate,
+  classifyReleaseResponse, tokenAllowedForUrl, SCHEMA_VERSION,
 } from '../src/updates/updater.mjs';
 
 const CERT = 'e3e2309111cdef25df1fbc0a7394674bb5ec844abc8858089ef148eb93f6f8d6';
@@ -77,4 +78,34 @@ test('decideUpdate: newer version, same signer, compatible ⇒ update', () => {
 test('safeNotes strips control chars and angle brackets', () => {
   assert.ok(!/[<>]/.test(safeNotes('<script>alert(1)</script> notes')));
   assert.equal(compareVersionCode(20100, 20000) > 0, true);
+});
+
+test('FC21-L01: unknown schemaVersion is rejected', () => {
+  const r = validateUpdateManifest(manifest({ schemaVersion: SCHEMA_VERSION + 1 }));
+  assert.equal(r.valid, false);
+  assert.ok(r.errors.some(e => /schemaVersion/.test(e)));
+  assert.equal(validateUpdateManifest(manifest()).valid, true);   // current schema still valid
+});
+
+test('FC21-L01: compareVersionCode is safe for large codes and non-finite input', () => {
+  assert.equal(compareVersionCode(5_000_000_000, 4_000_000_000) > 0, true);  // beyond 32-bit, no wrap
+  assert.equal(compareVersionCode('abc', 20000) < 0, true);                  // garbage never "newer"
+  assert.equal(compareVersionCode(20000, 20000), 0);
+});
+
+test('FC21-H07: a 404 WITHOUT a token is an error (private repo), not "no release"', () => {
+  assert.equal(classifyReleaseResponse({ status: 404, hasToken: false }).action, 'error');
+  assert.equal(classifyReleaseResponse({ status: 404, hasToken: true }).action, 'no_release');
+  assert.equal(classifyReleaseResponse({ status: 401 }).action, 'error');
+  assert.equal(classifyReleaseResponse({ status: 403 }).action, 'error');
+  assert.equal(classifyReleaseResponse({ status: 200 }).action, 'proceed');
+  assert.equal(classifyReleaseResponse({ status: 500 }).action, 'error');
+});
+
+test('FC21-L01: token is attached only to GitHub API/web hosts, never the asset CDN', () => {
+  assert.equal(tokenAllowedForUrl('https://api.github.com/repos/x/y/releases/latest'), true);
+  assert.equal(tokenAllowedForUrl('https://github.com/x/y/releases/download/v1/a.apk'), true);
+  assert.equal(tokenAllowedForUrl('https://objects.githubusercontent.com/signed?token=abc'), false);
+  assert.equal(tokenAllowedForUrl('http://api.github.com/x'), false);   // not https
+  assert.equal(tokenAllowedForUrl('https://evil.example.com/x'), false);
 });

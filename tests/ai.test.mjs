@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryKV } from '../src/storage/kv.mjs';
 import { Repository } from '../src/storage/repository.mjs';
-import { setApiKey, getApiKey, hasApiKey, clearApiKey, redactForExport, looksLikeAnthropicKey, SECRETS_ID } from '../src/ai/keys.mjs';
+import { setApiKey, getApiKey, hasApiKey, clearApiKey, redactForExport, looksLikeAnthropicKey, SECRETS_ID,
+  setUpdaterToken, getUpdaterToken, hasUpdaterToken, clearUpdaterToken } from '../src/ai/keys.mjs';
 import { createClient, AiError, textOf } from '../src/ai/client.mjs';
 import { parseModelJson, sanitizeText, assertShape, filterByAllowedIds, flagsMedicalDirective } from '../src/ai/guardrails.mjs';
 import { setConsent, getConsent, assertConsent, ConsentRequiredError, ConsentScope } from '../src/ai/consent.mjs';
@@ -36,6 +37,25 @@ test('redactForExport strips the secrets record', async () => {
   const exported = redactForExport(repo.getSnapshot());
   assert.ok(!JSON.stringify(exported).includes(KEY));
   assert.ok(!exported.records[SECRETS_ID]);
+});
+
+test('FC21-H07: updater token set/get/has/clear, encrypted, and never exported', async () => {
+  const TOK = 'ghp_SyntheticTokenForTestsOnly000000000000';
+  const kv = new MemoryKV();
+  const repo = await new Repository(kv, 'pw').init();
+  assert.equal(hasUpdaterToken(repo), false);
+  await setUpdaterToken(repo, TOK);
+  assert.equal(getUpdaterToken(repo), TOK);
+  assert.equal(hasUpdaterToken(repo), true);
+  // not in the plaintext KV blob
+  assert.ok(!(await kv.getItem('fc2_store')).includes(TOK));
+  // stripped from exports/backups
+  assert.ok(!JSON.stringify(redactForExport(repo.getSnapshot())).includes(TOK));
+  // clearing the updater token leaves the API key untouched
+  await setApiKey(repo, KEY);
+  await clearUpdaterToken(repo);
+  assert.equal(getUpdaterToken(repo), null);
+  assert.equal(getApiKey(repo), KEY);
 });
 
 test('key format heuristic', () => {

@@ -922,6 +922,40 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 24: FC21-H07/L01 — private-repo updater logic wired into the page. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Owner', onboardingComplete: true, apiKey: '' }));
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const U = window.fc2.lib.updater;
+      const K = window.fc2.lib.aiKeys;
+      // H07: 404 without a token must NOT read as "no release"
+      const unauth404 = U.classifyReleaseResponse({ status: 404, hasToken: false }).action;
+      const auth404 = U.classifyReleaseResponse({ status: 404, hasToken: true }).action;
+      const forbidden = U.classifyReleaseResponse({ status: 403 }).action;
+      // L01: token never attaches to the signed asset CDN
+      const cdnToken = U.tokenAllowedForUrl('https://objects.githubusercontent.com/x?token=abc');
+      const apiToken = U.tokenAllowedForUrl('https://api.github.com/repos/a/b/releases/latest');
+      // token persists encrypted + is kept out of exports
+      const TOK = 'ghp_SyntheticE2EToken0000000000000000';
+      await K.setUpdaterToken(window.fc2.repo, TOK);
+      const got = K.getUpdaterToken(window.fc2.repo);
+      const inExport = JSON.stringify(K.redactForExport(window.fc2.repo.getSnapshot())).includes(TOK);
+      await K.clearUpdaterToken(window.fc2.repo);
+      return { unauth404, auth404, forbidden, cdnToken, apiToken, got, inExport, cleared: K.getUpdaterToken(window.fc2.repo) };
+    });
+    check('H07: 404 without token is an error, not up-to-date', r.unauth404 === 'error' && r.auth404 === 'no_release');
+    check('H07: 403 is an auth error', r.forbidden === 'error');
+    check('L01: update token never attaches to the asset CDN', r.cdnToken === false && r.apiToken === true);
+    check('H07: updater token round-trips and is excluded from exports', r.got === 'ghp_SyntheticE2EToken0000000000000000' && r.inExport === false && r.cleared === null);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
