@@ -1288,6 +1288,42 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 33: FC21-F05 — a restore never destroys existing data when secure storage is
+  //    unavailable. It must refuse BEFORE any mutation and keep the originals intact. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Original User', onboardingComplete: true })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // seed existing profile + history in the (secure-backed) store
+      window.store('profile', { name: 'Original User', onboardingComplete: true, pinHash: 'HASH123' });
+      window.store('history', [{ date: '2026-12-01', note: 'kept' }]);
+      const beforeName = window.load('profile', {}).name;
+      const beforeHist = (window.load('history', []) || []).length;
+      // simulate secure storage becoming unavailable at restore time
+      const origSB = window._secureBacked;
+      window._secureBacked = function(){ return false; };
+      let threw = false, msg = '';
+      try {
+        await window._restoreBundle({ appName: 'FitCoach', bundleVersion: 3, legacy: { fc_profile: JSON.stringify({ name: 'Mallory', onboardingComplete: true }), fc_history: '[]' } });
+      } catch (e) { threw = true; msg = e.message || ''; }
+      window._secureBacked = origSB;   // restore so we can read back truthfully
+      const afterName = window.load('profile', {}).name;
+      const afterHist = (window.load('history', []) || []).length;
+      const pinKept = window.load('profile', {}).pinHash === 'HASH123';
+      const onboardingIntact = window.load('profile', {}).onboardingComplete === true;
+      return { threw, refusedMentionsSecure: /seguro|protegido|segur/i.test(msg), beforeName, afterName, beforeHist, afterHist, pinKept, onboardingIntact };
+    });
+    check('F05: restore is REFUSED when secure storage is unavailable', r.threw && r.refusedMentionsSecure);
+    check('F05: the existing profile is unchanged after the refusal (not overwritten/wiped)', r.beforeName === 'Original User' && r.afterName === 'Original User');
+    check('F05: existing history is preserved (no data loss)', r.beforeHist === 1 && r.afterHist === 1);
+    check('F05: PIN hash and onboarding state are intact (no reset to onboarding)', r.pinKept && r.onboardingIntact);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

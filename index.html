@@ -2864,15 +2864,12 @@ async function _restoreBundle(bundle){
     // Refresh the in-memory cache from what we just persisted.
     var nc={}; kvEntries.forEach(function(e){ nc[e.k]=e.v; }); _secureCache=nc;
   } else {
-    // 3b) No secure backing (recovery/legacy). If the backup carries encrypted
-    //     records we cannot write, REFUSE before touching existing data — no partial.
-    if(canonRecs.length) throw new Error('almacenamiento cifrado no disponible; no se restaura para evitar una restauración parcial');
-    // Validate serialization of every entry, THEN swap (delete old, write new).
-    var serial={}; kvEntries.forEach(function(e){ serial['fc_'+e.k]=(typeof e.v==='string'?e.v:JSON.stringify(e.v)); });
-    var old=[]; for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf('fc_')===0) old.push(k); }
-    old.forEach(function(k){ localStorage.removeItem(k); });
-    var failed=[]; Object.keys(serial).forEach(function(fk){ try{ localStorage.setItem(fk, serial[fk]); }catch(err){ failed.push(fk); } });
-    if(failed.length) throw new Error('fallo al restaurar '+failed.length+' elemento(s)');
+    // 3b) FC21-F05: NO secure backing. A plaintext-only restore cannot be made atomic — a
+    //     delete-then-write against localStorage can lose the originals if a later write
+    //     fails (e.g. quota). So we REFUSE the entire restore BEFORE touching any existing
+    //     data, and tell the user to restore secure-storage access first. Originals are kept
+    //     intact. We never promise a reversible restore down a path that could erase data.
+    throw new Error('El almacenamiento seguro no está disponible, así que no se puede restaurar sin arriesgar tus datos actuales. Restablece primero el acceso al almacenamiento protegido (desbloquea/recupera) y vuelve a intentarlo. No se modificó nada.');
   }
 }
 
