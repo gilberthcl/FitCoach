@@ -48,11 +48,14 @@ export async function removeInstance(repo, instanceId) {
 export async function confirmInstance(repo, instanceId, patch = {}) {
   const inst = readInstances(repo).find(i => i.id === instanceId);
   if (!inst) throw new Error('instance not found: ' + instanceId);
+  // FC21-M02: confirming that an instance EXISTS does not silently mark it in working order.
+  // The owner must set condition OK explicitly (via patch) for it to become eligible; absent
+  // that, condition is preserved (NEEDS_CHECK stays NEEDS_CHECK → not eligible).
   const updated = {
     ...inst,
     ...patch,
     confirmationStatus: ConfirmationStatus.CONFIRMED,
-    condition: patch.condition || (inst.condition === Condition.NEEDS_CHECK ? Condition.OK : inst.condition),
+    condition: patch.condition || inst.condition,
     confirmedAt: new Date().toISOString(),
   };
   await repo.upsert([instanceToRecord(updated)]);

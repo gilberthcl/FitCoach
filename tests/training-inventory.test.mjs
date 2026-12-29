@@ -42,6 +42,20 @@ test('confirmInstance flips pending→confirmed and makes the exercise eligible'
   assert.equal(resolveEligibility(getExercise('leg_press'), after).eligible, true);
 });
 
+test('FC21-M02: confirming existence does NOT silently promote NEEDS_CHECK to OK', async () => {
+  const repo = await freshRepo();
+  // makeInstance defaults condition to NEEDS_CHECK
+  const inst = await upsertInstance(repo, makeInstance({ typeId: 'leg_press_seated', locationId: 'loc_gym', capabilitiesConfirmed: [Capability.LEG_PRESS_MACHINE] }));
+  await confirmInstance(repo, inst.id);   // confirm existence WITHOUT asserting it works
+  const after = readInstances(repo)[0];
+  assert.equal(after.confirmationStatus, ConfirmationStatus.CONFIRMED);
+  assert.equal(after.condition, Condition.NEEDS_CHECK);          // not auto-flipped to OK
+  assert.equal(resolveEligibility(getExercise('leg_press'), [after]).eligible, false); // still not eligible
+  // only an explicit OK makes it eligible
+  await confirmInstance(repo, inst.id, { condition: Condition.OK });
+  assert.equal(resolveEligibility(getExercise('leg_press'), readInstances(repo)).eligible, true);
+});
+
 test('setInstanceState marks out-of-service, removing eligibility without deleting it', async () => {
   const repo = await freshRepo();
   const inst = await upsertInstance(repo, makeInstance({ typeId: 'leg_press_seated', confirmationStatus: ConfirmationStatus.CONFIRMED, condition: Condition.OK, capabilitiesConfirmed: [Capability.LEG_PRESS_MACHINE] }));

@@ -66,6 +66,22 @@ test('out-of-service / unavailable instances are excluded', () => {
   assert.equal(resolveEligibility(getExercise('leg_press'), [busy]).eligible, false);
 });
 
+test('FC21-M02: a NEEDS_CHECK instance is NOT eligible even when confirmed (only OK counts)', () => {
+  const needsCheck = confirmed({ typeId: 'leg_press_seated', capabilitiesConfirmed: [Capability.LEG_PRESS_MACHINE], condition: Condition.NEEDS_CHECK });
+  assert.equal(resolveEligibility(getExercise('leg_press'), [needsCheck]).eligible, false);
+  const ok = confirmed({ typeId: 'leg_press_seated', capabilitiesConfirmed: [Capability.LEG_PRESS_MACHINE], condition: Condition.OK });
+  assert.equal(resolveEligibility(getExercise('leg_press'), [ok]).eligible, true);
+});
+
+test('FC21-M02: confirming one capability of a multi-capability type does not grant the others', () => {
+  // multigym bundles chest_press + pec_deck + leg_extension. Confirm ONLY chest_press.
+  const partial = confirmed({ typeId: 'multigym', capabilitiesConfirmed: [Capability.CHEST_PRESS_MACHINE], condition: Condition.OK });
+  assert.equal(resolveEligibility(getExercise('machine_chest_press'), [partial]).eligible, true);
+  // exercises needing a capability we did NOT confirm stay ineligible
+  assert.equal(resolveEligibility(getExercise('pec_deck'), [partial]).eligible, false);
+  assert.equal(resolveEligibility(getExercise('leg_extension'), [partial]).eligible, false);
+});
+
 test('floor/bodyweight exercise is eligible with no equipment', () => {
   assert.equal(resolveEligibility(getExercise('pushup'), []).eligible, true);
   assert.equal(resolveEligibility(getExercise('pushup'), []).instanceId, null);

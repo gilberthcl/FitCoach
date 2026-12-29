@@ -3602,12 +3602,26 @@ function renderTrainingSettings(){
 // ── Mi equipamiento: owner-confirmed inventory that feeds planner eligibility ──
 var EQUIP_LOC = 'loc_default';
 var EQUIP_FAMILY_LABELS = { cardio:'Cardio', machine:'Máquinas', cable:'Poleas', barbell:'Barra', free_weight:'Peso libre', calisthenics:'Calistenia', conditioning:'Acondicionamiento', accessory:'Accesorios' };
+// FC21-M02: human labels for the individual capabilities inside a multi-capability type,
+// so the owner can confirm each separately instead of a type granting them all at once.
+var EQUIP_CAP_LABELS = {
+  chest_press_machine:'Press de pecho', pec_deck_machine:'Pec deck (contractor)', leg_extension_machine:'Extensión de pierna',
+  barbell:'Barra olímpica', fixed_bar:'Barra fija', bench_flat:'Banco plano', bench_adjustable:'Banco ajustable',
+  pullup_bar:'Barra de dominadas', rings:'Anillas', suspension_anchor:'Anclaje de suspensión', cable:'Polea'
+};
+function _capLabel(c){ return EQUIP_CAP_LABELS[c] || String(c||'').replace(/_/g,' '); }
 
 function _confirmedTypeIds(){
   var t=_trainingLib(); if(!t) return {};
   var map={};
   try { (t.inventory.readInstances(fc2.repo, {locationId:EQUIP_LOC})||[]).forEach(function(i){ if(i.confirmationStatus==='confirmed') map[i.typeId]=i.id; }); } catch(e){}
   return map;
+}
+// The instance currently stored for a type (null if none), used to read which individual
+// capabilities the owner has confirmed.
+function _equipInstanceFor(typeId){
+  var t=_trainingLib(); if(!t) return null;
+  try { return (t.inventory.readInstances(fc2.repo, {locationId:EQUIP_LOC})||[]).find(function(i){ return i.typeId===typeId; }) || null; } catch(e){ return null; }
 }
 function _renderEquipCount(){
   var el=document.getElementById('equip-count'); if(!el) return;
@@ -3636,12 +3650,31 @@ function renderEquipList(){
   Object.keys(byFam).forEach(function(fam){
     html += '<div class="eyebrow" style="margin:12px 0 6px">'+(EQUIP_FAMILY_LABELS[fam]||fam)+'</div><div class="list">';
     byFam[fam].forEach(function(ty){
-      var isOn = !!confirmed[ty.id];
       var name = (ty.labels&&(ty.labels.es||ty.labels.en))||ty.id;
-      html += '<div class="list-row" style="cursor:pointer" onclick="toggleEquip(\''+ty.id+'\')">'
-        + '<span class="row-main"><span class="row-title">'+name+'</span>'
-        + '<span class="row-sub">'+(isOn?'Confirmado — se usará en tus sesiones':'Toca para confirmar que lo tienes')+'</span></span>'
-        + '<span class="row-end"><span class="tag '+(isOn?'confirmed':'neutral')+'">'+(isOn?'Sí':'—')+'</span></span></div>';
+      var caps = (ty.capabilities||[]);
+      var inst = _equipInstanceFor(ty.id);
+      var confCaps = (inst && inst.capabilitiesConfirmed) || [];
+      if(caps.length <= 1){
+        // Single-capability type: one toggle confirms the whole item.
+        var isOn = !!confirmed[ty.id];
+        html += '<div class="list-row" style="cursor:pointer" onclick="toggleEquip(\''+ty.id+'\')">'
+          + '<span class="row-main"><span class="row-title">'+esc(name)+'</span>'
+          + '<span class="row-sub">'+(isOn?'Confirmado — se usará en tus sesiones':'Toca para confirmar que lo tienes')+'</span></span>'
+          + '<span class="row-end"><span class="tag '+(isOn?'confirmed':'neutral')+'">'+(isOn?'Sí':'—')+'</span></span></div>';
+      } else {
+        // FC21-M02: multi-capability type — confirm EACH capability individually. Confirming
+        // the item no longer grants all of its functions at once.
+        html += '<div class="list-row" style="cursor:default;align-items:flex-start">'
+          + '<span class="row-main"><span class="row-title">'+esc(name)+'</span>'
+          + '<span class="row-sub">Confirma solo las funciones que tienes y funcionan:</span>';
+        caps.forEach(function(cap){
+          var on = confCaps.indexOf(cap) >= 0;
+          html += '<div class="list-row" style="cursor:pointer;padding:6px 0 0;border:0" onclick="toggleEquipCap(\''+ty.id+'\',\''+cap+'\')">'
+            + '<span class="row-main"><span class="row-sub" style="font-weight:600;color:var(--text2)">'+esc(_capLabel(cap))+'</span></span>'
+            + '<span class="row-end"><span class="tag '+(on?'confirmed':'neutral')+'">'+(on?'Sí':'—')+'</span></span></div>';
+        });
+        html += '</span></div>';
+      }
     });
     html += '</div>';
   });
@@ -3655,9 +3688,9 @@ async function toggleEquip(typeId){
       await t.inventory.removeInstance(fc2.repo, confirmed[typeId]);
     } else {
       var type=t.catalog.getEquipmentType(typeId); if(!type){ showToast('Tipo desconocido.'); return; }
-      // Owner confirms the item exists AND that its capabilities are usable (physical
-      // verification is the owner's responsibility). Load scale stays "unknown" —
-      // never invented.
+      // Single-capability type: confirming the item confirms its one capability in working
+      // order (physical verification is the owner's responsibility). Load scale stays
+      // "unknown" — never invented.
       var inst=t.equipment.makeInstance({
         id:'eq_'+typeId, locationId:EQUIP_LOC, typeId:typeId,
         confirmationStatus:'confirmed', condition:'ok', confirmedAt:new Date().toISOString(),
@@ -3666,6 +3699,31 @@ async function toggleEquip(typeId){
       await t.inventory.upsertInstance(fc2.repo, inst);
     }
   } catch(e){ console.warn('toggleEquip', e&&e.message); showToast('No se pudo guardar.'); return; }
+  renderEquipList();
+}
+// FC21-M02: add/remove a SINGLE capability of a multi-capability type. The instance exists
+// only while ≥1 capability is confirmed; removing the last one removes the instance.
+async function toggleEquipCap(typeId, cap){
+  var t=_trainingLib(); if(!t) return;
+  try {
+    var type=t.catalog.getEquipmentType(typeId); if(!type || type.capabilities.indexOf(cap)<0){ showToast('Función desconocida.'); return; }
+    var inst=_equipInstanceFor(typeId);
+    var caps = (inst && inst.capabilitiesConfirmed) ? inst.capabilitiesConfirmed.slice() : [];
+    var at = caps.indexOf(cap);
+    if(at>=0) caps.splice(at,1); else caps.push(cap);
+    // keep only real capabilities of this type
+    caps = caps.filter(function(c){ return type.capabilities.indexOf(c)>=0; });
+    if(caps.length===0){
+      if(inst) await t.inventory.removeInstance(fc2.repo, inst.id);
+    } else {
+      var next=t.equipment.makeInstance({
+        id:(inst&&inst.id)||('eq_'+typeId), locationId:EQUIP_LOC, typeId:typeId,
+        confirmationStatus:'confirmed', condition:'ok', confirmedAt:new Date().toISOString(),
+        capabilitiesConfirmed: caps,
+      });
+      await t.inventory.upsertInstance(fc2.repo, next);
+    }
+  } catch(e){ console.warn('toggleEquipCap', e&&e.message); showToast('No se pudo guardar.'); return; }
   renderEquipList();
 }
 

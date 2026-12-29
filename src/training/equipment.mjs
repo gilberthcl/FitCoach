@@ -68,7 +68,11 @@ function normalizeLoadScale(ls) {
 export function instanceUsable(inst, { requireConfirmed = true, requireAvailable = true } = {}) {
   if (!inst) return false;
   if (requireConfirmed && inst.confirmationStatus !== ConfirmationStatus.CONFIRMED) return false;
-  if (inst.condition === Condition.OUT_OF_SERVICE) return false;
+  // FC21-M02: only equipment the owner has affirmed is in working order (condition OK) is
+  // eligible. OUT_OF_SERVICE and NEEDS_CHECK are BOTH excluded — "I own this" is not "it
+  // works". NEEDS_CHECK is the default condition, so an instance stays ineligible until the
+  // owner explicitly marks it OK.
+  if (inst.condition !== Condition.OK) return false;
   if (requireAvailable && inst.availableNow === false) return false;
   return true;
 }

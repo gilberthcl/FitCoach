@@ -891,6 +891,37 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 23: FC21-M02 — granular per-capability confirm in the UI. Confirming ONE
+  //    function of a multi-capability machine must not grant the others. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Gym User', onboardingComplete: true, apiKey: '' }));
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const t = window.fc2.lib.training;
+      await window._ensureDefaultLocation();
+      // confirm ONLY the chest-press function of the multigym
+      await window.toggleEquipCap('multigym', 'chest_press_machine');
+      const inst = window._equipInstanceFor('multigym');
+      const caps = (inst && inst.capabilitiesConfirmed) || [];
+      const instances = t.inventory.readInstances(window.fc2.repo, { locationId: 'loc_default' }) || t.inventory.readInstances(window.fc2.repo) || [];
+      const chestOk = t.equipment.resolveEligibility(t.catalog.getExercise('machine_chest_press'), instances, { requireConfirmed: true }).eligible;
+      const legOk = t.equipment.resolveEligibility(t.catalog.getExercise('leg_extension'), instances, { requireConfirmed: true }).eligible;
+      // removing it again deletes the instance (no orphan capability)
+      await window.toggleEquipCap('multigym', 'chest_press_machine');
+      const gone = !window._equipInstanceFor('multigym');
+      return { caps, chestOk, legOk, gone };
+    });
+    check('M02: confirming one capability stores only that capability', r.caps.length === 1 && r.caps[0] === 'chest_press_machine');
+    check('M02: the confirmed capability is eligible; the unconfirmed one is not', r.chestOk === true && r.legOk === false);
+    check('M02: removing the last capability removes the instance (no orphan)', r.gone === true);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

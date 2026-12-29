@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validateMediaEntry, validateGuide, validateManifest, resolveContentStatus,
-  applyContentStatus, runtimeAssetsFor, MediaMime, ReviewStatus, GuideType,
+  applyContentStatus, runtimeAssetsFor, isLocalAssetPath, verifyAssetBytes,
+  MediaMime, ReviewStatus, GuideType,
 } from '../src/training/media.mjs';
 import { EXERCISES, ContentStatus } from '../src/training/catalog.mjs';
 
@@ -21,6 +22,31 @@ test('media file must be a local path, never a runtime URL', () => {
   const r = validateMediaEntry(approvedMedia({ file: 'https://cdn.example.com/x.webp' }));
   assert.equal(r.valid, false);
   assert.ok(r.errors.some(e => /local path/.test(e)));
+});
+
+test('FC21-M03: protocol-relative / absolute / scheme paths are all rejected (not just scheme://)', () => {
+  for (const bad of ['//evil.com/x.webp', '/etc/passwd', 'data:image/webp;base64,AAA', 'file:///x', 'c:\\x.webp', '..\\x', 'media/../../secret.webp']) {
+    assert.equal(isLocalAssetPath(bad), false, 'should reject ' + bad);
+    assert.equal(validateMediaEntry(approvedMedia({ file: bad })).valid, false, 'manifest should reject ' + bad);
+  }
+  assert.equal(isLocalAssetPath('media/clips/goblet.webp'), true);
+  assert.equal(validateMediaEntry(approvedMedia({ file: 'media/clips/goblet.webp' })).valid, true);
+});
+
+test('FC21-M03: verifyAssetBytes corroborates real bytes against the declared sha256 + length', async () => {
+  const bytes = new TextEncoder().encode('fake-clip-bytes');
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const realSha = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const good = await verifyAssetBytes({ sha256: realSha, bytes: bytes.byteLength }, bytes);
+  assert.equal(good.ok, true);
+  // wrong hash → rejected
+  const badHash = await verifyAssetBytes({ sha256: 'b'.repeat(64), bytes: bytes.byteLength }, bytes);
+  assert.equal(badHash.ok, false);
+  assert.ok(badHash.reasons.some(r => /sha256 mismatch/.test(r)));
+  // right hash but wrong declared length → rejected
+  const badLen = await verifyAssetBytes({ sha256: realSha, bytes: bytes.byteLength + 1 }, bytes);
+  assert.equal(badLen.ok, false);
+  assert.ok(badLen.reasons.some(r => /byte length/.test(r)));
 });
 
 test('approved media must declare license + reviewer + date', () => {
