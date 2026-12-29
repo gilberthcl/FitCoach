@@ -3500,8 +3500,6 @@ function renderProfile(){
   if(toGoalEl) toGoalEl.textContent = kgToGoal!=null ? (kgToGoal.toFixed(1)+' kg hasta tu meta') : '—';
 
   document.getElementById('prof-apikey-input').value = profile.apiKey||'';
-  var utEl=document.getElementById('prof-updater-token-input');
-  if(utEl){ try { utEl.value = (_fc2Ready()&&fc2.lib&&fc2.lib.aiKeys&&fc2.lib.aiKeys.getUpdaterToken) ? (fc2.lib.aiKeys.getUpdaterToken(fc2.repo)||'') : ''; } catch(e){ utEl.value=''; } }
   if(typeof renderTrainingSettings==='function') renderTrainingSettings();
   renderProfileWorkoutDays();
   if(typeof renderNotifSettings==='function') renderNotifSettings();
@@ -5294,21 +5292,6 @@ function saveApiKey(){
   store('profile', profile);
 }
 
-// H07: persist the owner's GitHub update token into the encrypted secrets store (never
-// plaintext, never exported). A debounced save on each keystroke.
-var _updaterTokenTimer=null;
-function saveUpdaterToken(){
-  var el=document.getElementById('prof-updater-token-input'); if(!el) return;
-  var val=el.value.trim();
-  if(_updaterTokenTimer) clearTimeout(_updaterTokenTimer);
-  _updaterTokenTimer=setTimeout(function(){
-    try {
-      if(!(_fc2Ready() && fc2.lib && fc2.lib.aiKeys)) { showToast('Almacenamiento seguro no disponible.'); return; }
-      if(val) fc2.lib.aiKeys.setUpdaterToken(fc2.repo, val);
-      else if(fc2.lib.aiKeys.clearUpdaterToken) fc2.lib.aiKeys.clearUpdaterToken(fc2.repo);
-    } catch(e){ console.warn('saveUpdaterToken', e&&e.message); }
-  }, 400);
-}
 
 function resetApp(){
   if(confirm('¿Seguro que quieres borrar todos tus datos? Esta acción no se puede deshacer.')){
@@ -6888,9 +6871,7 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
     <div class="section">
       <div class="section-head"><h2>Actualizaciones</h2></div>
       <div class="detail-row"><span class="secondary">Versión instalada</span><span class="caption" id="app-version">—</span></div>
-      <div class="field" style="margin-top:10px"><label>Token de actualización (GitHub)</label><input type="password" class="input" id="prof-updater-token-input" placeholder="ghp_… / github_pat_…" oninput="saveUpdaterToken()" autocomplete="off"></div>
-      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:4px">Solo el propietario. Necesario porque el repositorio de versiones es privado. Se guarda cifrado y nunca se exporta ni se envía a otro host que no sea GitHub.</p>
-      <button class="btn btn-secondary btn-block" style="margin-top:10px" onclick="checkForUpdate()">Buscar actualizaciones</button>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Las actualizaciones se instalan manualmente (APK). No se consulta ningún repositorio.</p>
     </div>
 
     <div class="section">
