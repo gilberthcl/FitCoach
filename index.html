@@ -899,6 +899,7 @@ body{
 .b-amber{background:var(--amber-dim);color:var(--amber)}
 .b-red{background:var(--red-dim);color:var(--red)}
 .b-blue{background:var(--accent-dim);color:var(--accent2)}
+.b-neutral{background:var(--surface2);color:var(--text2)}
 
 /* ═══════════════════════════════════ STATS SCREEN */
 #screen-stats{background:var(--bg)}
@@ -1979,8 +1980,8 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
           <div class="sg-card">
             <div class="sg-icon"></div>
             <div class="sg-val" id="sh-kcal-deficit">—</div>
-            <div class="sg-lbl">Balance medio</div>
-            <div class="sg-sub" id="sh-kcal-sub">kcal/día (informativo)</div>
+            <div class="sg-lbl">Constancia</div>
+            <div class="sg-sub" id="sh-kcal-sub">días registrados</div>
           </div>
           <div class="sg-card">
             <div class="sg-icon"></div>
@@ -2031,8 +2032,8 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
           <div class="sg-card">
             <div class="sg-icon"></div>
             <div class="sg-val" id="sw-kcal">0</div>
-            <div class="sg-lbl">kcal quemadas</div>
-            <div class="sg-sub">En workouts</div>
+            <div class="sg-lbl">Min de cardio</div>
+            <div class="sg-sub">registrados</div>
           </div>
           <div class="sg-card">
             <div class="sg-icon"></div>
@@ -2409,6 +2410,12 @@ function esc(str){
     .replace(/>/g,'&gt;')
     .replace(/"/g,'&quot;')
     .replace(/'/g,'&#39;');
+}
+
+// FC21-H08: AI-supplied badge "type" reaches a class attribute. Whitelist it to a
+// closed set of style suffixes so a crafted value can never break out of the attribute.
+function _badgeType(t){
+  return ({green:'green',amber:'amber',red:'red',neutral:'neutral',blue:'blue'})[String(t||'').toLowerCase()] || 'neutral';
 }
 
 function getImg(name){
@@ -5037,15 +5044,33 @@ function devClearSessions(){
   showToast(' Sesiones borradas');
   initHome();
 }
+// FC21-H02: central redaction so secrets (API key, updater token) never reach the
+// console, logs, or any diagnostic dump — in ANY build. Returns a shallow-cloned,
+// safe-to-log view. Never log a raw profile/snapshot; pass it through this first.
+var _SECRET_KEYS = ['apiKey','api_key','anthropicKey','updaterToken','githubToken','token','secret','pin','pinHash'];
+function _redactSensitive(obj){
+  if(obj==null || typeof obj!=='object') return obj;
+  if(Array.isArray(obj)) return obj.map(_redactSensitive);
+  var out={};
+  Object.keys(obj).forEach(function(k){
+    if(_SECRET_KEYS.indexOf(k)>=0) out[k] = (obj[k]!=null ? '[redacted]' : null);
+    else if(obj[k] && typeof obj[k]==='object') out[k]=_redactSensitive(obj[k]);
+    else out[k]=obj[k];
+  });
+  return out;
+}
 function devShowData(){
-  console.log('=== FITCOACH DEV DATA ===');
-  console.log('Profile:', profile);
+  document.getElementById('dev-panel-modal').classList.remove('active');
+  // The full diagnostic dump (personal health data) is developer-build only. The API
+  // key is ALWAYS redacted, in every build. No secret is ever written to the console.
+  if(!FC_DEV_TOOLS){ showToast('Diagnóstico detallado solo en compilaciones de desarrollo.'); return; }
+  console.log('=== FITCOACH DEV DATA (redacted) ===');
+  console.log('Profile:', _redactSensitive(profile));
   console.log('Sessions:', sessions);
   console.log('WeightLog:', weightLog);
   var keys=load('daylog_keys',[]);
   console.log('Day logs:');
   keys.forEach(function(k){ console.log(k, load('daylog_'+k,null)); });
-  document.getElementById('dev-panel-modal').classList.remove('active');
   showToast('Datos en consola (F12)');
 }
 
@@ -5453,7 +5478,7 @@ async function wizFinish(){
   // Sleep penalty flag
   var sleepScore = wizData.sleep_score||5;
   var sleepUnder6 = wizData.sleep_under6;
-  if(sleepUnder6||sleepScore<=4) flags.push(' Sueño insuficiente: eleva cortisol, dificulta quema de grasa');
+  if(sleepUnder6||sleepScore<=4) flags.push(' Sueño insuficiente: prioriza el descanso; afecta la recuperación y la energía');
 
   // Water bonus
   var water = wizData.water_glasses||0;
@@ -5537,20 +5562,15 @@ async function calcYesterdayStats(){
 function renderDayScoreInSummary(score){
   if(!score) return;
   var gradeClass = {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[score.grade]||'score-c';
-  var defStr = (score.kcal_net!=null && score.kcal_net!==undefined) ? ('Balance: '+(score.kcal_net>0?'+':'')+score.kcal_net+' kcal (informativo)') : '';
+  var defStr = '';   // FC21-H05: no calorie-balance line
   var defColor = 'var(--text-secondary)';
-  var badges = (score.badges||[]).map(function(b){ return '<span class="dsc-badge b-'+b.type+'">'+b.text+'</span>'; }).join('');
+  var badges = (score.badges||[]).map(function(b){ return '<span class="dsc-badge b-'+_badgeType(b.type)+'">'+esc(b.text)+'</span>'; }).join('');
   var scoreHtml = '<div class="day-score-card" style="margin:0 0 16px;display:block">'
     +'<div class="dsc-header"><div class="dsc-score-circle '+gradeClass+'">'+score.grade+'</div>'
-    +'<div class="dsc-info"><div class="dsc-title">'+(score.summary||'')+'</div>'
+    +'<div class="dsc-info"><div class="dsc-title">'+esc(score.summary||'')+'</div>'
     +'<div class="dsc-sub" style="color:'+defColor+'">'+defStr+'</div></div></div>'
-    +'<div class="dsc-body">'
-    +'<div class="dsc-stat"><div class="dsc-stat-val" style="color:var(--red)">'+(score.kcal_in_total||0)+'</div><div class="dsc-stat-lbl">kcal in</div></div>'
-    +'<div class="dsc-stat"><div class="dsc-stat-val" style="color:var(--green)">'+(score.kcal_out_total||0)+'</div><div class="dsc-stat-lbl">kcal out</div></div>'
-    +'<div class="dsc-stat"><div class="dsc-stat-val" style="color:var(--accent2)">'+(score.score||0)+'</div><div class="dsc-stat-lbl">score</div></div>'
-    +'</div>'
     +(badges ? '<div class="dsc-badges">'+badges+'</div>' : '')
-    +(score.coach_message ? '<div style="padding:10px 16px 14px;font-size:13px;color:var(--text2);font-style:italic;border-top:1px solid var(--border)"> '+score.coach_message+'</div>' : '')
+    +(score.coach_message ? '<div style="padding:10px 16px 14px;font-size:13px;color:var(--text2);font-style:italic;border-top:1px solid var(--border)"> '+esc(score.coach_message)+'</div>' : '')
     +'</div>';
   var body = document.getElementById('wiz-summary-body');
   if(body){
@@ -5585,10 +5605,9 @@ async function scoreDay(dayData){
     'Ate out: '+(dayData.ate_out||'no')+(dayData.ate_out_desc?' - '+dayData.ate_out_desc:''),
     'Walk yesterday: '+(dayData.walk_yday||'no')+(dayData.walk_duration?' '+dayData.walk_duration+'min '+(dayData.walk_type||''):''),
     'Hardcoded kcal IN: '+(dayData.hardcoded_kcal_in||0)+', Hardcoded kcal OUT: '+(dayData.hardcoded_kcal_out||0),
-    'DAY REVIEW: Review yesterday supportively as overall adequacy of hydration, movement and rest. Do NOT reward skipping meals or eating less, and do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off.',
-    'Calculate calories for breakfast_desc, dinner_desc, ate_out_desc when described; if lunch kcal is unknown, leave it unknown (do not invent a value).',
-    'Total kcal_in_total = hardcoded_kcal_in + lunch_kcal + breakfast_kcal + dinner_kcal + ate_out_kcal.',
-    'Return ONLY: {"score":75,"grade":"B","gradeEmoji":"","kcal_in_hardcoded":280,"kcal_in_ai":350,"kcal_in_lunch":950,"kcal_in_total":1580,"kcal_out_exercise":0,"kcal_out_walk":220,"kcal_out_total":220,"kcal_net":-1360,"deficit":false,"summary":"Una oración en español.","coach_message":"Mensaje breve para la persona.","badges":[{"text":"Ejemplo","type":"green"}],"ai_kcal_breakdown":{"breakfast_kcal":350,"dinner_kcal":0,"ate_out_kcal":0}}'
+    'DAY REVIEW: Review yesterday supportively as overall adequacy of hydration, movement and rest. Do NOT reward skipping meals or eating less, and do NOT penalize flexible meals, rest, eating out, or missing data. Missing data is unknown, not zero. Never frame food as something to earn or burn off. No calorie totals, no deficit, no burned figures.',
+    'Badges describe hydration, movement, sleep and consistency only — never a calorie balance or a food judgement.',
+    'Return ONLY: {"score":75,"grade":"B","summary":"Una oración neutral en español sobre hidratación, movimiento y descanso.","coach_message":"Mensaje breve y de apoyo, sin moralizar la comida.","badges":[{"text":"Hidratacion 2.4L","type":"green"}]}'
   ].join('\n');
   var res = await fetch('https://api.anthropic.com/v1/messages',{
     method:'POST',
@@ -5783,26 +5802,18 @@ function renderDayScore(score){
   if(!cont) return;
   cont.style.display='block';
   var gradeClass = {A:'score-a',B:'score-b',C:'score-c',D:'score-d',F:'score-d'}[score.grade]||'score-c';
-  var deficitText = (score.kcal_net!=null && score.kcal_net!==undefined)
-    ? '<span style="color:var(--text-secondary)">Balance: '+(score.kcal_net>0?'+':'')+score.kcal_net+' kcal (informativo)</span>'
-    : '';
+  // FC21-H05: no calorie-balance line, no kcal in/out scoreboard. FC21-H08: esc() all AI text.
   var badges = (score.badges||[]).map(function(b){
-    return '<span class="dsc-badge b-'+b.type+'">'+b.text+'</span>';
+    return '<span class="dsc-badge b-'+_badgeType(b.type)+'">'+esc(b.text)+'</span>';
   }).join('');
   cont.innerHTML = '<div class="dsc-header">'
     +'<div class="dsc-score-circle '+gradeClass+'">'+(score.grade||'?')+'</div>'
     +'<div class="dsc-info">'
-      +'<div class="dsc-title">Ayer: '+(score.summary||'')+'</div>'
-      +'<div class="dsc-sub">'+deficitText+'</div>'
+      +'<div class="dsc-title">Ayer: '+esc(score.summary||'')+'</div>'
     +'</div>'
-    +'</div>'
-    +'<div class="dsc-body">'
-      +'<div class="dsc-stat"><div class="dsc-stat-val" style="color:var(--red)">'+( score.kcal_in_total||0)+'</div><div class="dsc-stat-lbl">kcal in</div></div>'
-      +'<div class="dsc-stat"><div class="dsc-stat-val" style="color:var(--green)">'+( score.kcal_out_total||0)+'</div><div class="dsc-stat-lbl">kcal out</div></div>'
-      +'<div class="dsc-stat"><div class="dsc-stat-val" style="color:var(--accent2)">'+(score.score||0)+'</div><div class="dsc-stat-lbl">score</div></div>'
     +'</div>'
     +(badges?'<div class="dsc-badges">'+badges+'</div>':'')
-    +(score.coach_message?'<div style="padding:10px 16px 14px;font-size:13px;color:var(--text2);font-style:italic;border-top:1px solid var(--border)"> '+score.coach_message+'</div>':'');
+    +(score.coach_message?'<div style="padding:10px 16px 14px;font-size:13px;color:var(--text2);font-style:italic;border-top:1px solid var(--border)"> '+esc(score.coach_message)+'</div>':'');
 }
 
 
@@ -6125,17 +6136,15 @@ function renderHabitsPanel(){
   if(logs.length){
     var avgSleep=avg(logs,'sleep_score');
     var avgWater=avg(logs,'water_glasses');
-    var daysDeficit=logs.filter(function(l){return l.score&&l.score.deficit;}).length;
-    var avgDeficit=0;
-    logs.forEach(function(l){if(l.score)avgDeficit+=Math.abs(l.score.kcal_net||0);});
-    avgDeficit=logs.length?Math.round(avgDeficit/logs.length):0;
+    // FC21-H05: no calorie-deficit metric. Show neutral consistency (days logged) instead.
+    var daysLogged=logs.length;
     var walkDays=logs.filter(function(l){return l.walk_yday==='yes'||l.walk_today==='yes';}).length;
 
     setEl('sh-sleep',avgSleep.toFixed(1)+'/10');
     setEl('sh-sleep-sub', avgSleep>=7?' Buen descanso':avgSleep>=5?' Puede mejorar':' Insuficiente');
     setEl('sh-water',avgWater.toFixed(1));
-    setEl('sh-kcal-deficit',avgDeficit);
-    setEl('sh-kcal-sub','kcal/día en '+logs.length+' días registrados (informativo)');
+    setEl('sh-kcal-deficit',daysLogged);
+    setEl('sh-kcal-sub','días registrados');
     setEl('sh-walk',walkDays);
     setEl('sh-walk-sub','de '+logs.length+' días registrados');
   }
@@ -6223,20 +6232,20 @@ function buildHabitDetailRows(l){
   var rows=[
     {label:'Sueño', val:(l.sleep_score||'?')+'/10'+(l.sleep_under6?' (menos de 6h)':''), cls:(l.sleep_score||0)>=7?'good':(l.sleep_score||0)>=5?'neutral':'bad'},
     {label:'Agua', val:(l.water_glasses||0)+' botellas', cls:(l.water_glasses||0)>=4?'good':(l.water_glasses||0)>=2?'neutral':'bad'},
-    {label:'Jugo naranja', val:(l.oj_glasses||0)+' vasos (+'+((l.oj_glasses||0)*120)+' kcal)', cls:(l.oj_glasses||0)===0?'good':(l.oj_glasses||0)<=1?'neutral':'bad'},
-    {label:'Jet Zero / Energéticas', val:(l.jet_count||0)+' latas', cls:(l.jet_count||0)<=1?'neutral':'bad'},
-    {label:'Pan en desayuno', val:l.had_bread?'Sí':'No', cls:l.had_bread?'bad':'good'},
-    {label:'Cena', val:{no:'No cenó',light:'Algo ligero',full:'Cena completa'}[l.dinner]||(l.dinner||'—'), cls:{no:'good',light:'neutral',full:'bad'}[l.dinner]||'neutral'},
-    {label:'Picar de noche', val:{no:'No',little:'Un poco',lot:'Bastante'}[l.night_snack]||(l.night_snack||'—'), cls:{no:'good',little:'neutral',lot:'bad'}[l.night_snack]||'neutral'},
-    {label:'Arroz/harinas extra', val:{no:'No',moderate:'Moderado',yes:'Sí'}[l.excess_carbs]||(l.excess_carbs||'—'), cls:{no:'good',moderate:'neutral',yes:'bad'}[l.excess_carbs]||'neutral'},
-    {label:'Comió fuera', val:l.ate_out==='yes'?(l.ate_out_desc||'Sí'):'No', cls:l.ate_out==='yes'?'bad':'good'},
+    // FC21-H05: food choices are logged neutrally — never colored good/bad, never
+    // annotated with calories, and no calorie-balance/deficit row. Hydration, sleep and
+    // movement keep gentle supportive coloring because they track recovery, not restriction.
+    {label:'Jugo naranja', val:(l.oj_glasses||0)+' vasos', cls:'neutral'},
+    {label:'Jet Zero / Energéticas', val:(l.jet_count||0)+' latas', cls:'neutral'},
+    {label:'Pan en desayuno', val:l.had_bread?'Sí':'No', cls:'neutral'},
+    {label:'Cena', val:{no:'No cenó',light:'Algo ligero',full:'Cena completa'}[l.dinner]||(l.dinner||'—'), cls:'neutral'},
+    {label:'Picar de noche', val:{no:'No',little:'Un poco',lot:'Bastante'}[l.night_snack]||(l.night_snack||'—'), cls:'neutral'},
+    {label:'Arroz/harinas extra', val:{no:'No',moderate:'Moderado',yes:'Sí'}[l.excess_carbs]||(l.excess_carbs||'—'), cls:'neutral'},
+    {label:'Comió fuera', val:l.ate_out==='yes'?(l.ate_out_desc||'Sí'):'No', cls:'neutral'},
     {label:'Caminata', val:l.walk_yday==='yes'?(l.walk_duration||'?')+'min '+( l.walk_type||''):'No', cls:l.walk_yday==='yes'?'good':'neutral'},
-    {label:'kcal IN total', val:(score.kcal_in_total||'—')+' kcal', cls:'neutral'},
-    {label:'kcal OUT total', val:(score.kcal_out_total||'—')+' kcal', cls:'good'},
-    {label:'Balance', val:score.deficit?'▼ Déficit de '+Math.abs(score.kcal_net||0)+' kcal':'▲ Excedente de '+Math.abs(score.kcal_net||0)+' kcal', cls:score.deficit?'good':'bad'},
   ];
   return rows.map(function(r){
-    return '<div class="hdc-row"><span class="hdc-label">'+r.label+'</span><span class="hdc-val '+r.cls+'">'+r.val+'</span></div>';
+    return '<div class="hdc-row"><span class="hdc-label">'+esc(r.label)+'</span><span class="hdc-val '+r.cls+'">'+esc(String(r.val))+'</span></div>';
   }).join('');
 }
 
@@ -6318,7 +6327,9 @@ function renderWorkoutsPanel(){
   var s=sessions;
   setEl('sw-total', s.length);
   setEl('sw-mins', s.reduce(function(a,b){return a+(b.duration||0);},0));
-  setEl('sw-kcal', s.reduce(function(a,b){return a+(b.kcal||0);},0));
+  // FC21-H05/L02: show REAL recorded cardio minutes, never a fabricated calorie burn.
+  var cardioMin=0; try{ if(_fc2Ready() && fc2.lib.training && fc2.lib.training.execution){ var _ex=fc2.lib.training.execution.readExecutions(fc2.repo)||[]; cardioMin=Math.round(fc2.lib.training.execution.cardioMinutes(_ex)||0); } }catch(e){}
+  setEl('sw-kcal', cardioMin);
   setEl('sw-streak', profile.streak||0);
   setEl('sw-best-streak','Mejor: '+(profile.streak||0)+' días');
 
@@ -6442,17 +6453,17 @@ function renderMonthlySummary(){
     setElHtml('monthly-kcal-summary','<div style="text-align:center;padding:20px;color:var(--text3);font-size:13px">Sin datos de hábitos aún.</div>');
     return;
   }
-  var scored=logs.filter(function(l){return l.score;});
-  var totalIn=scored.reduce(function(a,l){return a+(l.score.kcal_in_total||0);},0);
-  var totalOut=scored.reduce(function(a,l){return a+(l.score.kcal_out_total||0);},0);
-  var totalNet=totalOut-totalIn;
-  var deficitDays=scored.filter(function(l){return l.score.deficit;}).length;
+  // FC21-H05: a neutral activity/consistency summary — NO calorie totals, balance,
+  // deficit days, or "fat burned". These frame food as something to earn or burn off
+  // and are incompatible with the GLP-1 treatment context.
+  var daysLogged=logs.length;
+  var moveDays=logs.filter(function(l){return l.walk_yday==='yes'||l.walk_today==='yes';}).length;
+  var avgSleep=avg(logs,'sleep_score'), avgWater=avg(logs,'water_glasses');
   var html='<div style="background:var(--surface);border:1px solid var(--border2);border-radius:var(--rsm);overflow:hidden">'
-    +'<div class="proj-row"><span class="proj-label">Total kcal consumidas</span><span class="proj-val bad">'+totalIn.toLocaleString()+' kcal</span></div>'
-    +'<div class="proj-row"><span class="proj-label">Total kcal quemadas</span><span class="proj-val good">'+totalOut.toLocaleString()+' kcal</span></div>'
-    +'<div class="proj-row"><span class="proj-label">Balance neto</span><span class="proj-val '+(totalNet>0?'good':'bad')+'">'+(totalNet>0?'▼ -':'▲ +')+Math.abs(totalNet).toLocaleString()+' kcal</span></div>'
-    +'<div class="proj-row"><span class="proj-label">Días en déficit</span><span class="proj-val great">'+deficitDays+' de '+scored.length+' días</span></div>'
-    +'<div class="proj-row"><span class="proj-label">Equiv. kg grasa quemada</span><span class="proj-val good">~'+(Math.max(0,totalNet)/7700).toFixed(2)+' kg</span></div>'
+    +'<div class="proj-row"><span class="proj-label">Días registrados</span><span class="proj-val">'+daysLogged+'</span></div>'
+    +'<div class="proj-row"><span class="proj-label">Días con actividad</span><span class="proj-val">'+moveDays+' de '+daysLogged+'</span></div>'
+    +'<div class="proj-row"><span class="proj-label">Sueño promedio</span><span class="proj-val">'+(avgSleep?avgSleep.toFixed(1)+'/10':'—')+'</span></div>'
+    +'<div class="proj-row"><span class="proj-label">Agua promedio</span><span class="proj-val">'+(avgWater?avgWater.toFixed(1)+' botellas':'—')+'</span></div>'
     +'</div>';
   setElHtml('monthly-kcal-summary', html);
 }

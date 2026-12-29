@@ -667,6 +667,61 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 19: FC21-H02/H05/H08 — no secret leaks to console, no calorie-deficit
+  //    framing in the day-score card, and AI text/badge-type can't inject HTML ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      // NOTE: dev tools intentionally NOT enabled — devShowData must stay closed.
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Priv User', onboardingComplete: true, apiKey: 'sk-ant-SHOULD-NEVER-APPEAR' }));
+    });
+    const p = await ctx.newPage();
+    const consoleDump = [];
+    p.on('console', m => { try { consoleDump.push(m.text()); } catch (e) {} });
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      // H02a: the recursive redactor masks known secret keys at any depth.
+      var red = window._redactSensitive({ apiKey: 'sk-ant-SECRET', name: 'ok', nested: { pin: '4321', note: 'keep' } });
+      var redactedTop = red.apiKey !== 'sk-ant-SECRET';
+      var redactedDeep = red.nested.pin !== '4321';
+      var keptSafe = red.name === 'ok' && red.nested.note === 'keep';
+      // H02b: with dev tools off, devShowData must not dump anything.
+      try { window.devShowData(); } catch (e) {}
+
+      // H08 + H05: render a day score carrying an injection attempt AND legacy
+      // calorie fields. The card must contain no injected node, no calorie-balance
+      // text, and the badge type must be coerced to a safe class.
+      document.body.insertAdjacentHTML('beforeend', '<div id="day-score-card" style="display:none"></div>');
+      window.renderDayScore({
+        grade: 'B', score: 77,
+        summary: '<img src=x onerror="window.__XSS__=1">pwned',
+        coach_message: '<svg onload="window.__XSS__=2">',
+        kcal_net: -1360, deficit: true, kcal_in_total: 1580, kcal_out_total: 220,
+        badges: [{ text: '<b>x</b>', type: '"><script>window.__XSS__=3</script>' }]
+      });
+      await new Promise(r => setTimeout(r, 30));
+      var card = document.getElementById('day-score-card');
+      var html = card ? card.innerHTML : '';
+      return {
+        redactedTop: redactedTop, redactedDeep: redactedDeep, keptSafe: keptSafe,
+        noXss: !window.__XSS__,
+        noInjectedImg: !card.querySelector('img') && !card.querySelector('script') && !card.querySelector('svg'),
+        noDeficitText: html.indexOf('Balance') < 0 && html.toLowerCase().indexOf('déficit') < 0 && html.indexOf('kcal in') < 0,
+        badgeSafe: html.indexOf('<script>') < 0 && /b-(green|amber|red|neutral|blue)/.test(html)
+      };
+    });
+    const leaked = consoleDump.some(t => t.indexOf('sk-ant-SHOULD-NEVER-APPEAR') >= 0);
+    check('H02: _redactSensitive masks top-level secret keys', r.redactedTop);
+    check('H02: _redactSensitive masks nested secret keys', r.redactedDeep);
+    check('H02: _redactSensitive preserves non-secret fields', r.keptSafe);
+    check('H02: api key never reaches the console', leaked === false);
+    check('H08: AI summary/coach text cannot execute or inject nodes', r.noXss && r.noInjectedImg);
+    check('H08: AI badge type is coerced to a safe class', r.badgeSafe);
+    check('H05: day-score card shows no calorie-balance/deficit framing', r.noDeficitText);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
