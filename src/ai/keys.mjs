@@ -60,12 +60,44 @@ export async function clearUpdaterToken(repo) {
   });
 }
 
+// B05 (M06): credential field names that must NEVER appear in an export/backup, wherever
+// they are nested. The secrets record is removed wholesale; these names are also stripped
+// recursively from every other record, in case a legacy value leaked one into, e.g., a
+// profile record.
+// Only the externally-dangerous API credentials that have a dedicated secure home. The
+// PIN hash/salt are NOT here: they are themselves protected data that legitimately lives in
+// the encrypted canonical store and encrypted backup, and generic words like "token"/"secret"
+// are too broad to strip blindly from arbitrary records.
+export const SECRET_FIELD_NAMES = Object.freeze([
+  'apiKey', 'api_key', 'anthropicApiKey', 'anthropicKey', 'updaterToken',
+]);
+const PROTO = new Set(['__proto__', 'prototype', 'constructor']);
+
+/** Deep-remove any credential-named field from an arbitrary value (returns a clean copy). */
+export function stripSecretFields(value, depth = 0) {
+  if (depth > 16 || value == null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => stripSecretFields(v, depth + 1));
+  const out = {};
+  for (const k of Object.keys(value)) {
+    if (PROTO.has(k) || SECRET_FIELD_NAMES.includes(k)) continue;
+    out[k] = stripSecretFields(value[k], depth + 1);
+  }
+  return out;
+}
+
 /**
- * A copy of the snapshot safe to export/back up: the API key (and anything under
- * the secrets record) is removed. Use this for ALL export/backup paths.
+ * A copy of the snapshot safe to export/back up: the secrets record is removed AND every
+ * remaining record is deep-stripped of credential-named fields, so a credential that leaked
+ * into a non-secret record (e.g. kv_profile) can never ride along in a backup.
  */
 export function redactForExport(snapshot) {
   const clone = structuredClone(snapshot);
   if (clone.records?.[SECRETS_ID]) delete clone.records[SECRETS_ID];
+  if (clone.records && typeof clone.records === 'object') {
+    for (const id of Object.keys(clone.records)) {
+      const rec = clone.records[id];
+      if (rec && 'data' in rec) rec.data = stripSecretFields(rec.data);
+    }
+  }
   return clone;
 }

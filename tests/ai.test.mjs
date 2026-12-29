@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { MemoryKV } from '../src/storage/kv.mjs';
 import { Repository } from '../src/storage/repository.mjs';
 import { setApiKey, getApiKey, hasApiKey, clearApiKey, redactForExport, looksLikeAnthropicKey, SECRETS_ID,
-  setUpdaterToken, getUpdaterToken, hasUpdaterToken, clearUpdaterToken } from '../src/ai/keys.mjs';
+  setUpdaterToken, getUpdaterToken, hasUpdaterToken, clearUpdaterToken,
+  stripSecretFields, SECRET_FIELD_NAMES } from '../src/ai/keys.mjs';
 import { createClient, AiError, textOf } from '../src/ai/client.mjs';
 import { parseModelJson, sanitizeText, assertShape, filterByAllowedIds, flagsMedicalDirective } from '../src/ai/guardrails.mjs';
 import { setConsent, getConsent, assertConsent, ConsentRequiredError, ConsentScope } from '../src/ai/consent.mjs';
@@ -37,6 +38,33 @@ test('redactForExport strips the secrets record', async () => {
   const exported = redactForExport(repo.getSnapshot());
   assert.ok(!JSON.stringify(exported).includes(KEY));
   assert.ok(!exported.records[SECRETS_ID]);
+});
+
+test('B05/SEC-04: redactForExport deep-strips credentials leaked into non-secret records', () => {
+  const snap = { records: {
+    settings_secrets: { id: 'settings_secrets', kind: 'settings', data: { anthropicApiKey: 'AUDIT_SYNTHETIC_SECRET_A' } },
+    kv_profile: { id: 'kv_profile', kind: 'app_kv', data: { k: 'profile', v: { name: 'Synthetic', apiKey: 'AUDIT_SYNTHETIC_SECRET_B', nested: { anthropicApiKey: 'AUDIT_SYNTHETIC_SECRET_C' }, pinHash: 'KEEP_HASH' } } },
+    kv_weight: { id: 'kv_weight', kind: 'app_kv', data: { k: 'weight', v: [{ kg: 80 }] } },
+  }};
+  const out = redactForExport(snap);
+  const s = JSON.stringify(out);
+  assert.ok(!out.records.settings_secrets, 'secrets record removed');
+  assert.ok(!s.includes('AUDIT_SYNTHETIC_SECRET_A'));
+  assert.ok(!s.includes('AUDIT_SYNTHETIC_SECRET_B'), 'leaked apiKey stripped');
+  assert.ok(!s.includes('AUDIT_SYNTHETIC_SECRET_C'), 'nested anthropicApiKey stripped');
+  assert.ok(s.includes('Synthetic') && s.includes('80'), 'non-secret data preserved');
+  assert.ok(s.includes('KEEP_HASH'), 'PIN hash preserved for restore (not an exportable credential)');
+});
+
+test('B05: stripSecretFields is idempotent, keeps the PIN hash, and ignores prototype keys', () => {
+  const once = stripSecretFields({ a: 1, apiKey: 'x', deep: { anthropicApiKey: 'y', keep: 2 }, pinHash: 'h' });
+  assert.deepEqual(once, { a: 1, deep: { keep: 2 }, pinHash: 'h' });
+  assert.deepEqual(stripSecretFields(once), once);   // idempotent
+  const poll = JSON.parse('{"__proto__":{"polluted":true},"apiKey":"z","ok":1}');
+  const cleaned = stripSecretFields(poll);
+  assert.equal(cleaned.apiKey, undefined);
+  assert.equal(({}).polluted, undefined);            // no prototype pollution
+  assert.ok(SECRET_FIELD_NAMES.includes('anthropicApiKey'));
 });
 
 test('FC21-H07: updater token set/get/has/clear, encrypted, and never exported', async () => {

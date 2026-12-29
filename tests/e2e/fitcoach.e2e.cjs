@@ -999,6 +999,36 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 26: FC21-B05 — a legacy profile carrying an apiKey must migrate it to the
+  //    secure store, strip it from kv_profile, and never leak it into an export. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fc_profile', JSON.stringify({ name: 'Synthetic', onboardingComplete: true, apiKey: 'AUDIT_SYNTHETIC_SECRET_E2E' }));
+    });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    // allow the async secure hydrate (cutover + corrective sweep) to settle
+    await p.waitForFunction(() => window._secureReady === true, { timeout: 8000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const snap = fc2.repo.getSnapshot();
+      const exported = JSON.stringify(fc2.lib.aiKeys.redactForExport(snap));
+      const kvProfile = Object.values(snap.records).find((x) => x && x.data && x.data.k === 'profile');
+      const inKvProfile = kvProfile ? JSON.stringify(kvProfile.data.v).includes('AUDIT_SYNTHETIC_SECRET_E2E') : false;
+      return {
+        inSnapshot: JSON.stringify(snap).includes('AUDIT_SYNTHETIC_SECRET_E2E'),
+        inKvProfile,
+        inExport: exported.includes('AUDIT_SYNTHETIC_SECRET_E2E'),
+        profileLoadsWithoutKey: !('apiKey' in (load('profile', {}) || {})),
+      };
+    });
+    check('B05: legacy apiKey stripped from kv_profile (no credential in a non-secret record)', r.inKvProfile === false && r.profileLoadsWithoutKey === true);
+    check('B05: legacy apiKey left nowhere in the canonical snapshot', r.inSnapshot === false);
+    check('B05: export/backup contains no trace of the key', r.inExport === false);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

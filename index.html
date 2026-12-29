@@ -2263,13 +2263,17 @@ async function _hydrateSecure(){
   var hadCanonical = Object.keys(cache).length>0;
   try{
     if(!hadCanonical){
-      // First cutover: copy sensitive plaintext keys into the encrypted store.
+      // First cutover: copy sensitive plaintext keys into the encrypted store. B05: any API
+      // credential nested in a legacy value (e.g. apiKey inside fc_profile) is STRIPPED before
+      // the value is persisted — it is never written into a non-secret kv_* container. The
+      // user re-enters the key via the UI, which stores it only in the encrypted secrets record.
       var seed=[], recs=[];
       for(var i=0;i<localStorage.length;i++){
         var key=localStorage.key(i); if(!key || key.indexOf('fc_')!==0) continue;
         var kk=key.slice(3); if(_isTransient(kk) || kk==='apikey_backup') continue;
         var val; try{ val=JSON.parse(localStorage.getItem(key)); }catch(e){ val=localStorage.getItem(key); }
-        cache[kk]=val; seed.push(kk); recs.push(_kvRecord(kk,val));
+        var clean=_stripSecretFields(val);
+        cache[kk]=clean; seed.push(kk); recs.push(_kvRecord(kk,clean));
       }
       if(recs.length){ await fc2.repo.upsert(recs); }           // throws -> caught below, abort cutover (keep plaintext)
       seed.forEach(function(kk){ try{ localStorage.removeItem('fc_'+kk); }catch(e){} });
@@ -2281,6 +2285,20 @@ async function _hydrateSecure(){
         try{ localStorage.removeItem(k2); }catch(e){}
       }
     }
+    // B05 corrective sweep (idempotent; runs on already-migrated bases too): remove any API
+    // credential that leaked into a non-secret canonical kv_* record. Re-runs are no-ops once
+    // clean. This is what actually closes the legacy kv_profile.apiKey leak.
+    try{
+      var dirty=[], recsNow=(fc2.repo.listByKind(APP_KV_KIND)||[]);
+      for(var s=0;s<recsNow.length;s++){
+        var r=recsNow[s]; if(!r || !r.data || typeof r.data.k!=='string') continue;
+        var cleaned=_stripSecretFields(r.data.v);
+        if(JSON.stringify(cleaned)!==JSON.stringify(r.data.v)){
+          cache[r.data.k]=cleaned; dirty.push(_kvRecord(r.data.k, cleaned));
+        }
+      }
+      if(dirty.length) await fc2.repo.upsert(dirty);
+    }catch(e){ try{ console.warn('[fc2] secret sweep skipped:', e&&e.message); }catch(_){ } }
     _secureCache = cache; _secureReady = true;
   }catch(e){
     // Could not persist to the encrypted store: stay on legacy plaintext (no loss, no false cutover).
@@ -2768,8 +2786,9 @@ async function exportData(){
   for(var i=0;i<localStorage.length;i++){ var key=localStorage.key(i); if(key&&key.indexOf('fc_')===0){ try{ legacy[key]=JSON.parse(localStorage.getItem(key)); }catch(e){ legacy[key]=localStorage.getItem(key); } } }
   // Authoritative sensitive data lives in the secure cache once cut over.
   if(_secureCache){ Object.keys(_secureCache).forEach(function(kk){ legacy['fc_'+kk]=_cloneVal(_secureCache[kk]); }); }
-  // Never export the API key, even if a stale profile copy somehow holds one.
-  if(legacy['fc_profile'] && typeof legacy['fc_profile']==='object' && 'apiKey' in legacy['fc_profile']){ delete legacy['fc_profile'].apiKey; }
+  // B05: deep-strip EVERY credential-named field from the legacy side at any depth — not
+  // just a top-level profile.apiKey. The canonical side is redacted by redactForExport.
+  Object.keys(legacy).forEach(function(fk){ legacy[fk]=_stripSecretFields(legacy[fk]); });
   var canonical=null;
   try{ if(_fc2Ready()){ canonical=fc2.lib.aiKeys.redactForExport(fc2.repo.getSnapshot()); } }catch(e){ canonical=null; }
   var bundle={ appName:'FitCoach', bundleVersion:3, exportedAt:new Date().toISOString(), legacy:legacy, canonical:canonical };
@@ -2821,8 +2840,9 @@ async function _restoreBundle(bundle){
   Object.keys(legacy).forEach(function(fk){
     if(fk.indexOf('fc_')!==0) return;
     var kk=fk.slice(3); if(kk==='apikey_backup') return;
-    var val=legacy[fk];
-    if(fk==='fc_profile' && val && typeof val==='object' && 'apiKey' in val){ val=Object.assign({},val); delete val.apiKey; }
+    // B05: deep-strip credentials from EVERY restored value at any depth (not just
+    // profile.apiKey). The destination's own authorized key is preserved separately.
+    var val=_stripSecretFields(legacy[fk]);
     try{ JSON.stringify(val); }catch(e){ throw new Error('valor no serializable en '+fk); }
     kvEntries.push({ k:kk, v:val });
   });
@@ -5230,7 +5250,27 @@ function devClearSessions(){
 // FC21-H02: central redaction so secrets (API key, updater token) never reach the
 // console, logs, or any diagnostic dump — in ANY build. Returns a shallow-cloned,
 // safe-to-log view. Never log a raw profile/snapshot; pass it through this first.
-var _SECRET_KEYS = ['apiKey','api_key','anthropicKey','updaterToken','githubToken','token','secret','pin','pinHash'];
+// Broad set used ONLY for console redaction (masking for logging is always safe).
+var _SECRET_KEYS = ['apiKey','api_key','anthropicApiKey','anthropicKey','updaterToken','githubToken','token','secret','pin','pinHash'];
+// B05: narrow set of externally-dangerous API credentials that are REMOVED outright from any
+// non-secret record / export. The PIN hash+salt are deliberately NOT here — they are protected
+// data that belongs in the encrypted store and encrypted backup, so stripping them would break
+// PIN unlock after a restore.
+var _CRED_STRIP_KEYS = ['apiKey','api_key','anthropicApiKey','anthropicKey','updaterToken'];
+// Deep-REMOVE any API-credential field from a value (for export/backup/storage). Unlike
+// _redactSensitive (which masks for logging), this drops the field entirely.
+function _stripSecretFields(obj, depth){
+  depth=depth||0;
+  if(depth>16 || obj==null || typeof obj!=='object') return obj;
+  if(Array.isArray(obj)) return obj.map(function(v){ return _stripSecretFields(v, depth+1); });
+  var out={};
+  Object.keys(obj).forEach(function(k){
+    if(k==='__proto__'||k==='prototype'||k==='constructor') return;
+    if(_CRED_STRIP_KEYS.indexOf(k)>=0) return;             // drop credential entirely
+    out[k]=_stripSecretFields(obj[k], depth+1);
+  });
+  return out;
+}
 function _redactSensitive(obj){
   if(obj==null || typeof obj!=='object') return obj;
   if(Array.isArray(obj)) return obj.map(_redactSensitive);
