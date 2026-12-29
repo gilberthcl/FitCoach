@@ -689,6 +689,20 @@ async function main() {
       // H02b: with dev tools off, devShowData must not dump anything.
       try { window.devShowData(); } catch (e) {}
 
+      // M06: storing a profile that carries an apiKey must never write the key to
+      // localStorage in plaintext, and load() must not surface it either.
+      window.store('profile', { name: 'Priv User', apiKey: 'sk-ant-PERSIST-LEAK', goal: 'feel_better' });
+      var rawProfile = localStorage.getItem('fc_profile') || '';
+      var loadedProfile = window.load('profile', {});
+      var m06NoPlaintextKey = rawProfile.indexOf('sk-ant-PERSIST-LEAK') < 0;
+      var m06LoadNoKey = !('apiKey' in loadedProfile) || loadedProfile.apiKey == null;
+      // and no fc_* localStorage entry anywhere holds a bearer-style key
+      var m06NoKeyAnywhere = true;
+      for (var li = 0; li < localStorage.length; li++) {
+        var lk = localStorage.key(li);
+        if (lk && lk.indexOf('fc_') === 0 && String(localStorage.getItem(lk)).indexOf('sk-ant-') >= 0) m06NoKeyAnywhere = false;
+      }
+
       // H08 + H05: render a day score carrying an injection attempt AND legacy
       // calorie fields. The card must contain no injected node, no calorie-balance
       // text, and the badge type must be coerced to a safe class.
@@ -705,6 +719,7 @@ async function main() {
       var html = card ? card.innerHTML : '';
       return {
         redactedTop: redactedTop, redactedDeep: redactedDeep, keptSafe: keptSafe,
+        m06NoPlaintextKey: m06NoPlaintextKey, m06LoadNoKey: m06LoadNoKey, m06NoKeyAnywhere: m06NoKeyAnywhere,
         noXss: !window.__XSS__,
         noInjectedImg: !card.querySelector('img') && !card.querySelector('script') && !card.querySelector('svg'),
         noDeficitText: html.indexOf('Balance') < 0 && html.toLowerCase().indexOf('déficit') < 0 && html.indexOf('kcal in') < 0,
@@ -719,6 +734,9 @@ async function main() {
     check('H08: AI summary/coach text cannot execute or inject nodes', r.noXss && r.noInjectedImg);
     check('H08: AI badge type is coerced to a safe class', r.badgeSafe);
     check('H05: day-score card shows no calorie-balance/deficit framing', r.noDeficitText);
+    check('M06: a profile apiKey is never written to localStorage in plaintext', r.m06NoPlaintextKey);
+    check('M06: load(profile) never surfaces the apiKey', r.m06LoadNoKey);
+    check('M06: no fc_* localStorage entry holds a bearer-style key', r.m06NoKeyAnywhere);
     await ctx.close();
   }
 

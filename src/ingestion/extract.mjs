@@ -150,7 +150,11 @@ export function parseExtraction(text) {
       valueType: raw.valueType || 'text',
       originalUnit: raw.originalUnit ? sanitizeText(raw.originalUnit) : null,
       rangeRaw: raw.rangeRaw ? sanitizeText(raw.rangeRaw) : null,
-      measuredAt: cleanDate(raw.measuredAt) || out.documentMetadata.datePrinted || null,
+      // FC21-M05: the measurement date is ONLY the per-value date printed next to it.
+      // We never fall back to the document's print date — a report printed on one day
+      // routinely contains values measured on another, so adopting the print date would
+      // silently misattribute when each value was measured. Absent → null (honest gap).
+      measuredAt: cleanDate(raw.measuredAt),
       method: raw.method ? sanitizeText(raw.method) : (out.documentMetadata.method || null),
       source: { page: Number.isFinite(raw.source.page) ? raw.source.page : null, quote: sanitizeText(quote) },
       extractionStatus: raw.extractionStatus || 'ok',

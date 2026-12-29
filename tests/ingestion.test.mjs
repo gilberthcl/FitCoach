@@ -189,6 +189,23 @@ test('toProposedRecords NEVER invents a measurement date when absent', () => {
   assert.equal(rec.date, null);
 });
 
+test('FC21-M05: the document print date is NEVER adopted as a value measurement date', () => {
+  const resp = JSON.stringify({
+    documentType: 'lab_result',
+    documentMetadata: { datePrinted: '2025-12-20', lab: 'Acme Labs' },
+    observations: [
+      // value has NO measuredAt of its own; only the report's print date exists
+      { rawLabel: 'Glucosa', originalValue: 95, valueType: 'number', originalUnit: 'mg/dL', source: { page: 1, quote: 'Glucosa 95 mg/dL' }, extractionStatus: 'ok', confidence: 'high' },
+    ],
+  });
+  const parsed = parseExtraction(resp);
+  assert.equal(parsed.observations[0].measuredAt, null);     // not silently set to print date
+  assert.equal(parsed.documentMetadata.datePrinted, '2025-12-20'); // print date kept separately
+  const rec = toProposedRecords(parsed)[0];
+  assert.equal(rec.data.measuredAt, null);
+  assert.equal(rec.date, null);
+});
+
 test('confirmObservations stamps confirmedAt WITHOUT overwriting the measurement date', async () => {
   const repo = await freshRepo();
   const resp = JSON.stringify({
