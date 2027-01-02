@@ -1,15 +1,14 @@
 # FitCoach 2.2 — Reporte de cierre (honesto)
 
 **Rama:** `feature/fitcoach-2.1-gym-updates`
-**Commit final:** `845fc91`
-**Versión:** 2.2.1 (versionCode 20201) · paquete `io.github.gilberthcl.fitcoach`
-**APK (debug):** `FitCoach-2.2.1-debug.apk` — 4.35 MB
-**APK SHA-256:** `f8ab1f705562f3a2e5f35d3113046d26075980c166fe7ed85428acd274d25ac6`
-**Firmante (continuidad de actualización):** SHA-256 `e3e2309111cdef25df1fbc0a7394674bb5ec844abc8858089ef148eb93f6f8d6` (keystore de depuración fijado; instala sobre la 2.2.0 anterior)
+**Versión:** 2.2.2 (versionCode 20202) · paquete `io.github.gilberthcl.fitcoach`
+**APK (debug):** `FitCoach-2.2.2-debug.apk` — 4.36 MB
+**APK SHA-256:** `7c25b1038691d773b191bcadc04eb2dc3a9079f6ac7878869c9e1e63edbe251b`
+**Firmante (continuidad de actualización):** SHA-256 `e3e2309111cdef25df1fbc0a7394674bb5ec844abc8858089ef148eb93f6f8d6` (keystore de depuración fijado; instala sobre la 2.2.x anterior)
 
 ## Regresión (verde)
 - **Unitarios:** 223/223 (`node --test tests/**/*.test.mjs`)
-- **E2E (Playwright, dist real):** 238/238
+- **E2E (Playwright, dist real):** 241/241
 - **Tema:** 11/11
 - **Boot check:** PASS (sin errores, librería completa)
 
@@ -33,6 +32,9 @@ El motor honra incluir/excluir cardio; sin cardio no usa marcha/caminata como ca
 - energía/recuperación baja → no sube.
 El planner ya no auto-incrementa en silencio; mantiene por defecto y reduce ante la señal. La ausencia nunca es señal.
 
+### W3b — Captura de molestia por ejercicio · COMPLETO (activa la ruta de bloqueo sobre datos reales)
+La pantalla de feedback al terminar la sesión ahora ofrece, de forma **opcional y omitible**, "¿Sentiste molestia en algún ejercicio?" con los ejercicios de fuerza de la sesión (excluye cardio). Marcar uno registra `pain` en sus series confirmadas (`recordSet`), nunca un 0 inventado. Ese ejercicio queda **en pausa** (sustituido) en las próximas sesiones. En la pantalla de configuración aparece **"En pausa por molestia"** con un botón "Marcar resuelto" por ejercicio; la resolución tiene **fecha**, así que una molestia nueva posterior vuelve a pausarlo (resolver no inmuniza para siempre). No es un diagnóstico.
+
 ### W4a — Datos de músculos (§4) · COMPLETO (solo DATOS)
 Importados de **OpenReps** (fijado en commit `b08373dd`, **CC BY 4.0**), mapeados a 52 de nuestras 64 variantes (cada una registra su ejemplar de origen; 12 sin dato honesto). Se muestran en el detalle; crédito visible en la biblioteca; procedencia vendorizada en `assets/licenses/openreps/`.
 
@@ -49,15 +51,13 @@ APK 2.2.1 reconstruido con el plugin nativo, firmado con el keystore fijado, SHA
 
 1. **Media de ejercicios (binarios) — NO importada.** Las animaciones de OpenReps son **procedimentales** (se renderizan por JS desde datos de pose; no hay archivos WebP/MP4 en el repo). Importarlas exige un pipeline de render headless que produzca WebP por variante + manifiesto con SHA-256, y **la revisión técnica (de seguridad) queda bloqueada a ti / un profesional** — no la autocertifico. **Hay 0 medios revisados**; el gate de contenido sigue cerrado, así que las sesiones offline hoy muestran placeholders y el pool de fuerza solo aparece con `FC_DEV_TOOLS`. El objetivo de ≥50 variantes revisadas **no está cumplido** (requiere tu revisión).
 
-2. **Captura de molestia por ejercicio — pendiente en la UI.** El motor adaptativo y el plumbing están completos y probados, pero el reproductor aún no captura "molestia" por ejercicio en su flujo normal (solo dificultad a nivel de sesión). Por eso la ruta de bloqueo-por-dolor está lista pero **inactiva sobre datos reales** hasta añadir un control de molestia (evita falsos bloqueos). La reducción por dificultad sí está activa.
+2. **Aceptación en dispositivo — no verificada por mí.** El APK compila, firma y mantiene continuidad de firmante; no he instalado/probado en tu teléfono. La verificación en dispositivo es tuya.
 
-3. **Aceptación en dispositivo — no verificada por mí.** El APK compila, firma y mantiene continuidad de firmante; no he instalado/probado en tu teléfono. La verificación en dispositivo es tuya.
-
-4. **Revisión GPT/segunda opinión — no realizada.** Procedí según tus decisiones sin abrir otro ciclo de auditoría, como pediste.
+3. **Revisión GPT/segunda opinión — no realizada.** Procedí según tus decisiones sin abrir otro ciclo de auditoría, como pediste.
 
 ## Cómo verificar
 ```
 npm test                      # 223/223
-node tests/e2e/fitcoach.e2e.cjs   # 238/238
+node tests/e2e/fitcoach.e2e.cjs   # 241/241
 node tests/e2e/theme_check.cjs    # 11/11
 ```
