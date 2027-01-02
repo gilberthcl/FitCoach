@@ -1668,7 +1668,7 @@ async function main() {
     check('FC21-UPD: a web build correctly reports non-native platform', r.native === false);
     check('FC21-UPD: updates area renders without throwing', !r.updThrew);
     check('FC21-UPD: web shows the manual-install note (no updater button off-Android)', /manualmente/i.test(r.updatesHtml) && !/Buscar actualizaciones/i.test(r.updatesHtml));
-    check('FC21-UPD: installed version 2.2.0 is shown', r.versionText === '2.2.0');
+    check('FC21-UPD: installed version 2.2.1 is shown', r.versionText === '2.2.1');
     check('FC21-NOTIF: notifications render without throwing on web', !r.notifThrew);
     check('FC21-NOTIF: web fallback offers the activation toggle (not a dead "unsupported" line)', /Activar notificaciones/i.test(r.notifHtml));
     await ctx.close();
@@ -1983,6 +1983,44 @@ async function main() {
     check('2.2-LABS: a confirmed glucose value is shown', r.hasGlucose);
     check('2.2-LABS: an undated value is acknowledged, not placed on the timeline', r.undatedNoted && r.ldlNotDated);
     check('2.2-LABS: no projections or date targets are implied', r.noProjection);
+    await ctx.close();
+  }
+
+  // ── Scenario 45g: 2.2 discomfort pause → resolve round-trip (§3 UI) — a confirmed
+  //    discomfort pauses an exercise (listed in "En pausa por molestia"); marking it resolved
+  //    returns it to generation via the real request builder. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => { window.__FC_DEV_TOOLS__ = true; localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'experienced', apiKey: '' })); });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      try { store('train_allow_unreviewed', true); store('routine_cfg', { mode: 'calisthenics', minutes: 45, includeCardio: false }); removeKey('pain_resolved'); } catch (e) {}
+      const t = _trainingLib();
+      const res0 = t.planner.planSession(buildSessionRequestFromProfile({}), null);
+      const victim = (res0.plan.blocks.find((x) => x.phase === 'work' && x.type !== 'cardio') || {}).exerciseId;
+      const exec = t.execution.startExecution({ plan: res0.plan });
+      t.execution.recordSet(exec, { exerciseId: victim, setIndex: 0, plannedReps: 8, actualReps: 8, pain: 1 });
+      t.execution.finalize(exec, 'complete');
+      await t.execution.saveExecution(fc2.repo, exec);
+      // paused list shows the victim
+      const paused1 = _pausedByPain().map((x) => x.id);
+      out.pausedShowsVictim = paused1.includes(victim);
+      // resolve it → returns to generation
+      _resolvePain(victim);
+      const paused2 = _pausedByPain().map((x) => x.id);
+      out.resolvedClearsPaused = !paused2.includes(victim);
+      const req = buildSessionRequestFromProfile({});
+      out.reqMarksResolved = (req.painResolved || []).includes(victim);
+      const res2 = t.planner.planSession(req, null);
+      out.victimCanReturn = !t.adaptation.blockedByPain([victim], req.feedbackHistory, req.painResolved).has(victim);
+      return out;
+    });
+    check('2.2-DISCOMFORT: a confirmed discomfort pauses the exercise (shown in the manager)', r.pausedShowsVictim);
+    check('2.2-DISCOMFORT: marking it resolved removes it from the paused list', r.resolvedClearsPaused);
+    check('2.2-DISCOMFORT: the request builder marks it resolved so it can return', r.reqMarksResolved && r.victimCanReturn);
     await ctx.close();
   }
 

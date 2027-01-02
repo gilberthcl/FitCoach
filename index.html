@@ -1713,6 +1713,14 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
     </div>
   </div>
 
+  <!-- §3: optional per-exercise discomfort. Voluntary, skippable, no prefab judgement. A
+       flagged exercise is paused (substituted) in the next session until marked resolved. -->
+  <div id="fb-discomfort-wrap" class="fb-options" style="display:none;margin-top:18px">
+    <div class="fb-question" style="margin-bottom:4px">¿Sentiste molestia en algún ejercicio? <span style="font-weight:400;color:var(--text3)">(opcional)</span></div>
+    <div class="fb-slider-sub" style="margin-bottom:8px">Lo pausaré y lo sustituiré en las próximas sesiones hasta que marques que se resolvió. No es un diagnóstico.</div>
+    <div id="fb-discomfort-list"></div>
+  </div>
+
   <button class="btn btn-primary btn-xl" id="fb-done-btn" onclick="finishFeedback()" disabled style="opacity:.4;width:100%;max-width:400px">
     Guardar y volver al inicio
   </button>
@@ -3843,14 +3851,15 @@ function buildSessionRequestFromProfile(opts){
   // persisted log unless the caller passed an explicit value, so the start/resume gate and
   // the generators all see the same rest/restriction state (never silently restDay:false).
   var isRest = (opts.restDay != null) ? !!opts.restDay : _todayIsRestDay();
+  var _fbHistForReq = _buildFeedbackHistory();   // §3: built once, reused for history + resolution
   return t.session.makeRequest({
     mode: mode, locationId: locationId, instances: instances,
     timeBudgetMin: timeBudget, readiness: opts.readiness || cfg.readiness || null,
     confirmedRestrictions: _structuredRestrictions(),
     restDay: isRest, dateLocal: todayDateKey(),
     includeCardio: cfg.includeCardio,   // §2: honor the user's explicit cardio choice
-    feedbackHistory: _buildFeedbackHistory(),            // §3: deterministic adaptive loop
-    painResolved: load('pain_resolved', []) || [],
+    feedbackHistory: _fbHistForReq,                      // §3: deterministic adaptive loop
+    painResolved: _effectivePainResolved(_fbHistForReq), // date-scoped resolution
     policy: { allowPendingContent: allowUnreviewed },
   });
 }
@@ -4075,6 +4084,8 @@ async function recordExecutionForWorkout(wo, meta){
     // idempotently instead of fabricating a second record if the session is finalized twice.
     if(plan.id) exec.id='exec_'+plan.id;
     var prog=(meta&&meta.progress)||playerProgress||{};
+    // §3: exercises the user flagged with discomfort on the feedback screen (voluntary).
+    var discomfortSet={}; (meta&&Array.isArray(meta.discomfort)?meta.discomfort:[]).forEach(function(id){ if(id) discomfortSet[id]=true; });
     // FC21-F03: defensive — a progress object missing the confirmation maps attests to
     // NOTHING (every block reads as unconfirmed). We never throw and never guess.
     var confirmedSets=prog.confirmedSets||{};
@@ -4109,6 +4120,10 @@ async function recordExecutionForWorkout(wo, meta){
         var timedHold = _blockIsTimedHold(b);
         var sets = timedHold ? 1 : (b.sets||1);
         var confirmedUpTo = confirmedSets[strengthIdx]||0;   // highest confirmed set #
+        // §3: the user flagged discomfort for this exercise on the feedback screen. Record it
+        // as pain on its confirmed sets so the deterministic adaptive loop pauses/substitutes
+        // it next time. pain:null otherwise (never a fabricated 0).
+        var flaggedPain = (discomfortSet && discomfortSet[b.exerciseId]) ? 1 : null;
         for(var s=0;s<sets;s++){
           if((s+1) > confirmedUpTo){ allWorkDone=false; continue; }   // set not confirmed → not performed, not recorded
           var logged = confirmedReps[strengthIdx+':'+(s+1)];
@@ -4118,6 +4133,7 @@ async function recordExecutionForWorkout(wo, meta){
             actualReps:(typeof logged==='number')?logged:null,   // user-declared at confirm; null = not measured
             elapsedSec: null,                                    // never a fabricated hold duration
             observedLoad:null,
+            pain: flaggedPain,
           });
         }
       }
@@ -4153,6 +4169,7 @@ async function finalizeCurrentExecution(reason, feedback){
   var status = await recordExecutionForWorkout(wo, {
     resistance: hasResist ? feedback.resistance : null,
     enjoyment:  hasEnjoy  ? feedback.enjoyment  : null,
+    discomfort: Array.isArray(feedback.discomfort) ? feedback.discomfort : null,   // §3: per-exercise molestia
   });
   // status: 'complete' | 'incomplete' | null (legacy/no-engine workout — cannot attest)
   var complete = (status === 'complete');
@@ -5541,7 +5558,39 @@ function endWorkout(){
   document.getElementById('fb-sub').textContent = (currentWorkout&&currentWorkout.coachNote) || '¡Excelente trabajo! Cada sesión te acerca a tu meta.';
 
   _fbTouched = { resist:false, enjoy:false };   // FC21-F03: a fresh screen starts untouched
+  _renderFbDiscomfort();
   showScreen('feedback');
+}
+// §3: list the session's STRENGTH exercises as optional discomfort toggles. Cardio/warmup/
+// cooldown floor movements are not offered here. Voluntary and skippable; empty by default.
+var _fbDiscomfort = {};
+function _renderFbDiscomfort(){
+  _fbDiscomfort = {};
+  var wrap=document.getElementById('fb-discomfort-wrap'), list=document.getElementById('fb-discomfort-list');
+  if(!wrap||!list) return;
+  var wo=currentWorkout; var t=_trainingLib();
+  var rows=[]; var seen={};
+  try{
+    (wo&&wo.exercises||[]).forEach(function(s){
+      var id=s&&s.exerciseId; if(!id||seen[id]) return; seen[id]=true;
+      var ex=t&&t.catalog?t.catalog.getExercise(id):null;
+      if(ex&&t.catalog&&ex.movementType===t.catalog.MovementType.CARDIO) return;   // not cardio
+      rows.push({ id:id, name:(ex?_exName(ex):(s.name||'Ejercicio')) });
+    });
+  }catch(e){}
+  if(!rows.length){ wrap.style.display='none'; list.innerHTML=''; return; }
+  wrap.style.display='block';
+  list.innerHTML = rows.map(function(r){
+    return '<label class="fb-option" style="cursor:pointer;gap:10px" onclick="_toggleFbDiscomfort(this,\''+esc(r.id)+'\')">'
+      + '<input type="checkbox" style="pointer-events:none">'
+      + '<div><div class="fb-opt-label" style="font-size:14px">'+esc(r.name)+'</div></div></label>';
+  }).join('');
+}
+function _toggleFbDiscomfort(el, id){
+  var cb=el&&el.querySelector('input'); if(!cb) return;
+  cb.checked=!cb.checked;
+  el.classList.toggle('selected', cb.checked);
+  if(cb.checked) _fbDiscomfort[id]=true; else delete _fbDiscomfort[id];
 }
 
 // FC21-F03: track whether the user actually moved each slider. Default-position sliders
@@ -5580,11 +5629,14 @@ function finishFeedback(){
   // structured execution (not the fact that the feedback screen was reached) decides whether
   // this counts as a completed session and advances the streak. Returns the promise so
   // callers (and tests) can await the finalize.
+  var discomfort = Object.keys(_fbDiscomfort||{});
   return finalizeCurrentExecution(fb, {
     resistance: Number.isFinite(resistance) ? resistance : undefined,
     enjoyment:  Number.isFinite(enjoyment)  ? enjoyment  : undefined,
     durationMin: Number.isFinite(elapsed) ? elapsed : undefined,
+    discomfort: discomfort.length ? discomfort : undefined,
   }).then(function(res){
+    _fbDiscomfort = {};
     if(res && res.status==='incomplete'){ showToast('Sesión guardada como incompleta: no se confirmó todo el trabajo planificado (incluido el cardio).'); }
     selectedFeedback = null;
     var rs = document.getElementById('resist-slider'); if(rs) rs.value=5;
@@ -6099,6 +6151,19 @@ function renderRoutineConfig(){
   if(hint) hint.textContent = c.mode==='gym' ? 'Modo gimnasio: se priorizan las máquinas y el equipo que confirmaste.' : c.mode==='mixed' ? 'Modo mixto: combina ejercicios de gimnasio y sin equipo cuando ambos son elegibles.' : 'En casa: ejercicios sin equipo (calistenia) y cardio suave.';
   var rhint=document.getElementById('rc-ready-hint');
   if(rhint) rhint.textContent = rawReadiness==='low' ? 'Energía baja: el motor mantiene o reduce la carga; nunca la sube hoy.' : rawReadiness==='high' ? 'Con energía: el motor puede proponer un poco más dentro de límites seguros.' : 'Intensidad normal.';
+  // §3: exercises currently paused by a confirmed, unresolved discomfort. Shown only when any
+  // exist; each can be marked resolved to return to generation.
+  var pausedSec=document.getElementById('rc-paused-section'), pausedList=document.getElementById('rc-paused-list');
+  if(pausedSec && pausedList){
+    var paused=_pausedByPain();
+    if(paused.length){
+      pausedSec.style.display='block';
+      pausedList.innerHTML = paused.map(function(p){
+        return '<div class="detail-row" style="align-items:center"><span class="secondary">'+esc(p.name)+'</span>'
+          + '<button class="text-btn" onclick="_resolvePain(\''+esc(p.id)+'\')">Marcar resuelto</button></div>';
+      }).join('');
+    } else { pausedSec.style.display='none'; pausedList.innerHTML=''; }
+  }
   // Last-routine status: shown ONLY when a prior session exists; never fabricates one.
   var lastSec=document.getElementById('rc-last-section');
   if(lastSec){
@@ -6117,6 +6182,54 @@ function rcGenerate(){
   // confirmed daily log (if any) so we never fabricate one, and go straight to generation.
   var dd = load('daylog_'+todayDateKey(), null);
   generateWorkouts(dd).catch(function(e){ hideGenOverlay(); showToast('Error: '+(e&&e.message||e)); });
+}
+// §3: the set of exercise ids whose discomfort the user has RESOLVED and that have NO newer
+// confirmed discomfort. Resolution is date-scoped: a fresh discomfort recorded AFTER the
+// resolution re-pauses the exercise (resolving never immunizes it forever). pain_resolved is
+// stored as { id: isoDate }; a legacy array form is honored unconditionally for back-compat.
+function _effectivePainResolved(hist){
+  var raw=load('pain_resolved', null);
+  if(Array.isArray(raw)) return raw.slice();                 // legacy/test form: unconditional
+  if(!raw || typeof raw!=='object') return [];
+  hist = hist || [];
+  var latestPain={};
+  hist.forEach(function(s){
+    if(!s||s.confirmed!==true||!s.perExercise) return;
+    Object.keys(s.perExercise).forEach(function(id){
+      if(s.perExercise[id] && s.perExercise[id].pain){
+        if(!latestPain[id] || String(s.date||'')>latestPain[id]) latestPain[id]=String(s.date||'');
+      }
+    });
+  });
+  var out=[];
+  Object.keys(raw).forEach(function(id){
+    var resolvedAt=String(raw[id]||''); var painAt=latestPain[id];
+    if(!painAt || resolvedAt>=painAt) out.push(id);          // resolved and no newer discomfort
+  });
+  return out;
+}
+// Exercises currently paused by a confirmed, unresolved discomfort, as {id,name}.
+function _pausedByPain(){
+  try{
+    var t=_trainingLib(); if(!t||!t.adaptation||!t.catalog) return [];
+    var hist=_buildFeedbackHistory(); if(!hist.length) return [];
+    var resolved=_effectivePainResolved(hist);
+    var ids=(t.catalog.EXERCISES||[]).map(function(e){return e.exerciseId;});
+    var blocked=t.adaptation.blockedByPain(ids, hist, resolved);
+    var out=[]; blocked.forEach(function(id){ var ex=t.catalog.getExercise(id); out.push({id:id, name:ex?_exName(ex):id}); });
+    return out;
+  }catch(e){ return []; }
+}
+// Mark a paused exercise's discomfort as resolved (as of today) so it returns to generation.
+// Additive and reversible: records a resolution date; it never edits past executions.
+function _resolvePain(id){
+  if(!id) return;
+  var raw=load('pain_resolved', null); var map=(raw&&!Array.isArray(raw)&&typeof raw==='object')?raw:{};
+  if(Array.isArray(raw)) raw.forEach(function(x){ map[x]=todayDateKey(); });   // migrate legacy array
+  map[id]=todayDateKey();
+  store('pain_resolved', map);
+  try{ var ex=_trainingLib().catalog.getExercise(id); showToast('«'+(ex?_exName(ex):id)+'» vuelve a tus rutinas.'); }catch(e){ showToast('Ejercicio reactivado.'); }
+  renderRoutineConfig();
 }
 
 function todayDateKey(){
@@ -7771,6 +7884,12 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
         <button class="choice" id="rc-cardio-off" onclick="rcSet('includeCardio',false)">Sin cardio</button>
       </div>
       <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">El cardio es opcional. Si lo incluyes, el motor elige una opción compatible con tu equipo. Nunca se añade para compensar comida o un día omitido.</p>
+    </div>
+
+    <div class="section" id="rc-paused-section" style="margin-bottom:18px;display:none">
+      <div class="section-head"><h2>En pausa por molestia</h2></div>
+      <p class="caption" style="color:var(--text-muted);font-size:12px;margin-bottom:8px">Estos ejercicios están pausados y se sustituyen mientras tanto. Márcalos como resueltos cuando te sientas bien para volver a incluirlos.</p>
+      <div id="rc-paused-list"></div>
     </div>
 
     <div class="section" id="rc-last-section" style="margin-bottom:18px;display:none">
