@@ -1866,6 +1866,8 @@ async function main() {
       const wo = planToLegacyWorkout(res.plan);
       pickerWorkouts = [wo]; selectedPickerIdx = 0;
       openWorkoutDetail(0); await settle();
+      // read-only detail shows sourced muscle data (💪) for at least one strength block
+      out.detailShowsMuscles = (document.getElementById('wod-scroll').innerHTML || '').indexOf('wopt-ex-muscles') !== -1;
       enterWodEdit(); await settle();
       const strIdxs = _wodStrengthBlockIdxs();
       out.haveStrength = strIdxs.length >= 1;
@@ -1891,6 +1893,7 @@ async function main() {
       out.acceptVisible = document.getElementById('wod-accept-btn').style.display !== 'none';
       return out;
     });
+    check('2.2-MUSCLES: the detail shows sourced muscle data for strength blocks', r.detailShowsMuscles);
     check('2.2-EDIT: dev request allows pending content so strength is eligible', r.devReqAllowsPending);
     check('2.2-EDIT: the plan has at least one editable strength block', r.haveStrength);
     check('2.2-EDIT: adjusting sets within bounds commits', r.setsIncremented);

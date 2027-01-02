@@ -3792,6 +3792,17 @@ function renderLibraryList(){
     });
     html += '</div>';
   });
+  // Credits & licenses (offline, visible) — required by the CC BY 4.0 terms of the data we use.
+  try{
+    var ms = t.muscles && t.muscles.MUSCLE_SOURCE;
+    if(ms){
+      html += '<div class="eyebrow" style="margin:16px 0 6px">Créditos y licencias</div>'
+        + '<p class="caption" style="font-size:11px;color:var(--text-muted);line-height:1.5">'
+        + 'Datos de músculos: <b>OpenReps</b> ('+esc(ms.repo)+'), '+esc(ms.license)+'. '
+        + esc(ms.attributionEs||'')+' Revisión técnica de los ejercicios: pendiente. '
+        + 'Las guías e imágenes no revisadas no se muestran como aprobadas.</p>';
+    }
+  }catch(e){}
   cont.innerHTML = html || '<p class="caption">No hay ejercicios en la biblioteca.</p>';
 }
 
@@ -4636,8 +4647,19 @@ function _exMeta(step){
     if(ex) return { pattern:_PATTERN_ES[ex.pattern]||'', modality:ex.modality||'', known:true }; }catch(e){}
   return { pattern:'', modality:'', known:false };
 }
+function _exMusclesLine(step){
+  // Muscles worked, from the provenance-tracked OpenReps-derived data. Never invents: a
+  // variant with no sourced muscle data shows nothing (the UI omits the line).
+  try{ var t=_trainingLib(); if(!t||!t.muscles||!step||!step.exerciseId) return '';
+    var m=t.muscles.getMuscles(step.exerciseId); if(!m||!m.primary||!m.primary.length) return '';
+    var txt=m.primary.join(', ');
+    if(m.secondary&&m.secondary.length) txt+=' · sec.: '+m.secondary.join(', ');
+    return txt;
+  }catch(e){ return ''; }
+}
 function _wodBlockRow(step, phase, detailText){
   var meta=_exMeta(step);
+  var musclesLine=_exMusclesLine(step);
   var img = getImg(step);   // exact-variant resolver; null → offline placeholder
   var media = img
     ? '<img src="'+esc(img)+'" alt="" class="wopt-ex-img-el" onload="this.style.opacity=1" onerror="pickerImgErr(this)"><div class="fallback fc-media" style="display:none;align-items:center;justify-content:center">'+(typeof icon==='function'?icon('dumbbell',24):'')+'</div>'
@@ -4650,6 +4672,7 @@ function _wodBlockRow(step, phase, detailText){
     + '<div style="flex:1;min-width:0">'
       + '<div class="wopt-ex-name" style="font-weight:600">'+esc(step.name||'Ejercicio')+'</div>'
       + '<div class="wopt-ex-detail" style="font-size:12px;color:var(--text3)">'+esc(detailText)+'</div>'
+      + (musclesLine?('<div class="wopt-ex-muscles" style="font-size:11px;color:var(--text-muted);margin-top:2px">💪 '+esc(musclesLine)+'</div>'):'')
       + (chips?('<div style="margin-top:4px">'+chips+'</div>'):'')
     + '</div>'
     + '<span class="wopt-ex-phase '+(phase==='warm'?'badge-warm':phase==='cool'?'badge-cool':'badge-main')+'">'+phaseEs+'</span>'
