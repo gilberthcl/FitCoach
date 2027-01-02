@@ -1752,6 +1752,58 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 46: 2.2 exact exercise-media resolver (P06/A08) — resolves ONLY an approved
+  //    LOCAL asset for the EXACT variant; no fuzzy name match, no remote URL, explicit
+  //    unavailability when nothing is reviewed. ──
+  {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      // 1) with NO approved media (the honest default), a known exercise resolves to null
+      out.noMediaNull = (resolveExerciseAsset({ exerciseId: 'bw_squat' }) === null);
+      // 2) a bare display NAME never resolves (no fuzzy name lookup survives)
+      out.nameNeverResolves = (getImg('Sentadilla') === null) && (getImg('push-up') === null);
+      // 3) supply a reviewed LOCAL asset for the EXACT variant bw_squat
+      window.FC_MEDIA_MANIFEST = { media: [{
+        assetId: 'syn_bw_squat', exerciseId: 'bw_squat', variantId: 'bw_squat',
+        file: 'assets/exercises/bw_squat/movement.webp', mime: 'image/webp',
+        sha256: 'a'.repeat(64), bytes: 1234, license: 'CC BY 4.0', alt: 'bodyweight squat',
+        reviewStatus: 'approved', reviewedBy: 'synthetic reviewer', reviewDate: '2027-01-02'
+      }], guides: [] };
+      out.exactResolves = (resolveExerciseAsset({ exerciseId: 'bw_squat' }) === 'assets/exercises/bw_squat/movement.webp');
+      // 4) a DIFFERENT exercise/variant does NOT borrow bw_squat's asset (no fuzzy/fallback)
+      out.otherVariantNull = (resolveExerciseAsset({ exerciseId: 'pushup' }) === null);
+      // 5) a REMOTE file in the manifest is refused by the local-only gate
+      window.FC_MEDIA_MANIFEST = { media: [{
+        assetId: 'syn_remote', exerciseId: 'plank', variantId: 'plank',
+        file: 'https://example.com/plank.gif', mime: 'image/gif',
+        sha256: 'b'.repeat(64), bytes: 999, license: 'CC BY 4.0', alt: 'plank',
+        reviewStatus: 'approved', reviewedBy: 'x', reviewDate: '2027-01-02'
+      }], guides: [] };
+      out.remoteRefused = (resolveExerciseAsset({ exerciseId: 'plank' }) === null);
+      // 6) an unknown/tampered exerciseId resolves to nothing
+      out.unknownNull = (resolveExerciseAsset({ exerciseId: '../evil' }) === null);
+      return out;
+    });
+    check('2.2-MEDIA: a known exercise with no reviewed media resolves to null (unavailable)', r.noMediaNull);
+    check('2.2-MEDIA: a bare display name never resolves (no fuzzy lookup)', r.nameNeverResolves);
+    check('2.2-MEDIA: an approved LOCAL asset resolves for the EXACT variant', r.exactResolves);
+    check('2.2-MEDIA: a different variant never borrows another exercise\'s asset', r.otherVariantNull);
+    check('2.2-MEDIA: a remote (non-local) manifest file is refused', r.remoteRefused);
+    check('2.2-MEDIA: an unknown/tampered exerciseId resolves to nothing', r.unknownNull);
+    await ctx.close();
+  }
+
+  // ── Scenario 47: 2.2 no remote exercise media in the built bundle (offline integrity). ──
+  {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    check('2.2-MEDIA: built index ships no remote exercise-GIF table (IMG_MAP removed)',
+      !/var\s+IMG_MAP/.test(html) && !/githubusercontent\.com\/hasaneyldrm/.test(html));
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);

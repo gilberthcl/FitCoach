@@ -2376,82 +2376,12 @@ function _pv(x,u){ return (x==null) ? 'desconocido' : (x+(u||'')); }
 function _pvn(x,u){ return (typeof x==='number' && isFinite(x)) ? (x+(u||'')) : 'unknown'; }
 
 // ═══════════════════════════════════════════════════════════════
-// EXERCISE IMAGE MAP (GitHub free DB)
+// EXERCISE MEDIA (2.2): exercise visuals are resolved EXCLUSIVELY by the exact-variant
+// resolver (resolveExerciseAsset / getImg) against the reviewed LOCAL media manifest.
+// The former remote GitHub GIF table (IMG_BASE/IMG_MAP) was a fuzzy, name-matched,
+// runtime-remote source — removed. No exercise image is ever loaded over the network,
+// and a missing/unreviewed variant shows the offline illustration, never a wrong clip.
 // ═══════════════════════════════════════════════════════════════
-var IMG_BASE = 'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/';
-var IMG_MAP = {
-  // ── PUSH ──
-  'Flexiones en la Pared':        'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/2398-v3vLFW0.gif',
-  'Flexiones en Rodillas':        'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/2398-v3vLFW0.gif',
-  'Flexiones Estándar':           'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0662-I4hDWkc.gif',
-  'Flexiones Agarre Ancho':       'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1311-JmMVpR3.gif',
-  'Flexiones Diamante':           'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0259-x6KpKpq.gif',
-  'Flexiones Declinadas':         'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0279-i5cEhka.gif',
-  'Flexiones':                    'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0662-I4hDWkc.gif',
-  'Flexión':                      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0662-I4hDWkc.gif',
-  'Dips en Silla':                'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1755-bZq4bwK.gif',
-  // ── LEGS ──
-  'Sentadillas':                  'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1004-TUZLh71.gif',
-  'Sentadilla':                   'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1004-TUZLh71.gif',
-  'Sentadillas con Salto':        'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3543-wfotm7S.gif',
-  'Sentadilla Sumo':              'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3142-dzz6BiV.gif',
-  'Sentadilla con Peso Corporal': 'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1004-TUZLh71.gif',
-  'Sentadilla con Banda':         'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1004-TUZLh71.gif',
-  'Zancadas Frontales':           'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3470-kMzUs9Y.gif',
-  'Zancadas Reversas':            'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3470-kMzUs9Y.gif',
-  'Zancada':                      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3470-kMzUs9Y.gif',
-  'Wall Sit':                     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1407-PzNxakt.gif',
-  'Step-Ups':                     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1684-76vfTdU.gif',
-  'Split Squat':                  'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0987-arsYEd3.gif',
-  'Elevaciones de Pantorrilla':   'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1373-bJYHBIN.gif',
-  'Elevaciones Laterales de Pierna': 'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3667-c8f5cSY.gif',
-  'Elevaciones de Pierna':        'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3667-c8f5cSY.gif',
-  // ── GLUTES ──
-  'Puente de Glúteos':            'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3561-GibBPPg.gif',
-  'Puente Glúteo Una Pierna':     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3561-GibBPPg.gif',
-  'Puente de Glúteo':             'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3561-GibBPPg.gif',
-  'Patadas de Burro':             'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0980-wSScovH.gif',
-  'Clamshell con Banda':          'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3667-c8f5cSY.gif',
-  'Paseo Lateral con Banda':      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0628-O95afRA.gif',
-  'Extensión de Cadera con Banda':'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0980-wSScovH.gif',
-  // ── BANDS ──
-  'Press de Hombros con Banda':   'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0997-peAeMR3.gif',
-  'Curl de Bíceps con Banda':     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0968-3omWx6P.gif',
-  'Jalón con Banda':              'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1007-cMPRe0m.gif',
-  // ── CORE ──
-  'Plancha Frontal':              'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0464-CosupLu.gif',
-  'Plancha':                      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0464-CosupLu.gif',
-  'Plancha Lateral':              'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3544-5VXmnV5.gif',
-  'Bird-Dog':                     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1512-qBcKorM.gif',
-  'Superman':                     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0803-4GqRrAk.gif',
-  'Dead Bug':                     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0276-iny3m5y.gif',
-  'Inchworm':                     'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1471-ZgsNQ6d.gif',
-  'Reversa Crunch':               'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0872-nCU1Ekp.gif',
-  'Bicicleta Abdominal':          'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0262-rbu5UUb.gif',
-  'Tijeras':                      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0459-UVo2Qs2.gif',
-  'Patadas Flutter':              'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0459-UVo2Qs2.gif',
-  'Twist Ruso':                   'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0687-XVDdcoj.gif',
-  'Crunches Oblicuos':            'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0262-rbu5UUb.gif',
-  'Abdominales':                  'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0274-TFqbd8t.gif',
-  'Crunch':                       'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0274-TFqbd8t.gif',
-  // ── CARDIO ──
-  'Mountain Climbers':            'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0630-RJgzwny.gif',
-  'Burpees':                      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1160-dK9394r.gif',
-  'Jumping Jacks':                'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3224-1g5bPpA.gif',
-  'Rodillas Altas':               'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3636-ealLwvX.gif',
-  'Marcha en el Lugar':           'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3636-ealLwvX.gif',
-  'Marcha en lugar':              'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3636-ealLwvX.gif',
-  'Rodillas Altas en Lugar':      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/3636-ealLwvX.gif',
-  // ── WARMUP/COOLDOWN ──
-  'Círculos con los Brazos':      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1428-2zNKRUB.gif',
-  'Hip Circles':                  'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0257-X7jbxra.gif',
-  'Círculos de Cadera':           'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0257-X7jbxra.gif',
-  'Calentamiento de Cadera':      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0257-X7jbxra.gif',
-  'Giros de Torso':               'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1007-euq4pwp.gif',
-  'Postura del Niño':             'https://www.meridian-fitness.co.uk/wp-content/uploads/2025/05/Child-Pose.gif',
-  'Estiramiento de Pecho':        'https://blog.ocoach.app/wp-content/uploads/2023/04/Open-Arm-Chest-Stretch-2.gif',
-  'Estiramiento de Isquiotibiales': 'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1560-yRYyfdA.gif',
-};
 var FALLBACK_EMOJI = {
   warmup: '', cooldown: '', push: '', pull: '', legs: '',
   core: '', cardio: '', bands: '', default: ''
@@ -2497,18 +2427,47 @@ function _aiSystem(task){
   return _AI_SYSTEM_FALLBACK;
 }
 
-function getImg(name){
-  if(!name) return null;
-  if(IMG_MAP[name]) return IMG_MAP[name];
-  // Fuzzy match: check if any key is contained in or contains the name
-  var lower = name.toLowerCase();
-  var keys = Object.keys(IMG_MAP);
-  for(var i=0;i<keys.length;i++){
-    var k = keys[i].toLowerCase();
-    if(k.length > 4 && (lower.indexOf(k) !== -1 || k.indexOf(lower) !== -1)){
-      return IMG_MAP[keys[i]];
+// 2.2 EXACT exercise-media resolver (P06/A08). The old getImg() fuzzy-matched a display
+// NAME against a table of REMOTE GitHub GIFs — it could bind the wrong variant and it
+// loaded media over the network at runtime. Both are forbidden. The resolver now returns
+// ONLY an APPROVED, LOCAL asset for the EXACT variant, via the reviewed media manifest.
+// No fuzzy matching, no name heuristic, no remote URL. When a variant has no reviewed
+// local media (the honest state for every exercise until a human vendors + reviews real
+// assets), it returns null and the caller shows the clean offline illustration — never a
+// different exercise's clip. Approved local media is supplied by a future build through
+// window.FC_MEDIA_MANIFEST = { media:[...], guides:[...] } (local files + sha256 + reviewer).
+var _fcMediaIdxCache = null, _fcMediaIdxKey = null;
+function _mediaManifestIndex(){
+  try{
+    if(!(_fc2Ready() && fc2.lib.training && fc2.lib.training.media)) return null;
+    var src = (window.FC_MEDIA_MANIFEST && typeof window.FC_MEDIA_MANIFEST==='object') ? window.FC_MEDIA_MANIFEST : { media:[], guides:[] };
+    var key = (src.media?src.media.length:0)+':'+(src.guides?src.guides.length:0);
+    if(_fcMediaIdxCache && _fcMediaIdxKey===key) return _fcMediaIdxCache;
+    _fcMediaIdxCache = fc2.lib.training.media.validateManifest(src);
+    _fcMediaIdxKey = key;
+    return _fcMediaIdxCache;
+  }catch(e){ return null; }
+}
+// ref = a step/exercise object carrying a canonical {exerciseId, variantId}, or a raw
+// exerciseId string. Returns a LOCAL app-relative asset path, or null.
+function resolveExerciseAsset(ref){
+  try{
+    var t=_trainingLib(); if(!t || !t.media || !t.catalog) return null;
+    var exId = (ref && typeof ref==='object') ? ref.exerciseId : ref;
+    if(!exId) return null;
+    var ex = t.catalog.getExercise(exId); if(!ex) return null;   // unknown id → nothing
+    var idx = _mediaManifestIndex(); if(!idx || !idx.mediaByVariant) return null;
+    var assets = t.media.runtimeAssetsFor(ex, idx) || [];
+    for(var i=0;i<assets.length;i++){
+      if(assets[i] && assets[i].file && t.media.isLocalAssetPath(assets[i].file)) return assets[i].file;
     }
-  }
+  }catch(e){}
+  return null;
+}
+// Back-compat shim: callers pass the step/exercise object (with a canonical ref). A bare
+// display NAME can no longer resolve to anything — there is deliberately no name lookup.
+function getImg(ref){
+  if(ref && typeof ref==='object') return resolveExerciseAsset(ref);
   return null;
 }
 function getEmoji(ex){
@@ -3922,14 +3881,19 @@ function planToLegacyWorkout(plan){
   // a neutral local placeholder — the id text is never surfaced.
   function label(id){ var e=cat&&cat.getExercise&&cat.getExercise(id); return (e&&e.labels&&(e.labels.es||e.labels.en))||'Ejercicio'; }
   function repsOf(b){ return typeof b.reps==='number'?b.reps:(b.reps&&b.reps.max)||10; }
+  // 2.2 (P06/A08): carry the EXACT canonical identity onto each step — but ONLY when the
+  // exerciseId resolves to a known catalog exercise. An unknown/tampered id attaches no
+  // canonical ref (and is never surfaced as a name), so the exact media resolver can never
+  // be fed an attacker-controlled key. These fields are data for media resolution, not text.
+  function canon(id){ var e=cat&&cat.getExercise&&cat.getExercise(id); return e?{exerciseId:e.exerciseId, variantId:e.variantId}:{}; }
   var warm=[], main=[], cardio=[], cool=[];
   (plan.blocks||[]).forEach(function(b){
-    var nm=label(b.exerciseId);
-    if(b.phase==='warmup') warm.push({name:nm, duration:b.durationSec||40, description:''});
-    else if(b.phase==='cooldown') cool.push({name:nm, duration:b.durationSec||40, description:''});
-    else if(_blockIsCardio(b)) cardio.push({name:nm, duration:b.durationSec||300, description:'Cardio de ritmo cómodo: intensidad conversacional, sin ir al límite.'});
-    else if(_blockIsTimedHold(b)) main.push({name:nm, timedHold:true, duration:b.durationSec||40, sets:1, restSeconds:b.restSec||45, tip:'', modification:''});
-    else main.push({name:nm, sets:b.sets||3, reps:repsOf(b), restSeconds:b.restSec||45, tip:'', modification:''});
+    var nm=label(b.exerciseId); var cr=canon(b.exerciseId);
+    if(b.phase==='warmup') warm.push({name:nm, exerciseId:cr.exerciseId, variantId:cr.variantId, duration:b.durationSec||40, description:''});
+    else if(b.phase==='cooldown') cool.push({name:nm, exerciseId:cr.exerciseId, variantId:cr.variantId, duration:b.durationSec||40, description:''});
+    else if(_blockIsCardio(b)) cardio.push({name:nm, exerciseId:cr.exerciseId, variantId:cr.variantId, duration:b.durationSec||300, description:'Cardio de ritmo cómodo: intensidad conversacional, sin ir al límite.'});
+    else if(_blockIsTimedHold(b)) main.push({name:nm, exerciseId:cr.exerciseId, variantId:cr.variantId, timedHold:true, duration:b.durationSec||40, sets:1, restSeconds:b.restSec||45, tip:'', modification:''});
+    else main.push({name:nm, exerciseId:cr.exerciseId, variantId:cr.variantId, sets:b.sets||3, reps:repsOf(b), restSeconds:b.restSec||45, tip:'', modification:''});
   });
   var titleByMode={calisthenics:'Sesión en casa', gym:'Sesión de gimnasio', mixed:'Sesión mixta'};
   var isRest = plan.type==='rest';
@@ -4496,14 +4460,14 @@ function renderPicker(){
     var exRows = '';
     // Warmup preview (first 2)
     (wo.warmup||[]).slice(0,2).forEach(function(ex){
-      exRows += buildExRow(ex.name, ex.duration+'s', 'warm', 'Calentamiento');
+      exRows += buildExRow(ex, ex.duration+'s', 'warm', 'Calentamiento');
     });
     if((wo.warmup||[]).length > 2){
       exRows += '<div style="font-size:11px;color:var(--text3);padding:6px 20px">+'+((wo.warmup||[]).length-2)+' ejercicios de calentamiento</div>';
     }
     // Main exercises (all)
     (wo.exercises||[]).forEach(function(ex){
-      exRows += buildExRow(ex.name, ex.sets+'×'+ex.reps+' reps · '+ex.restSeconds+'s descanso', 'main', 'Principal');
+      exRows += buildExRow(ex, ex.sets+'×'+ex.reps+' reps · '+ex.restSeconds+'s descanso', 'main', 'Principal');
     });
     // Cooldown summary
     var cdNames = (wo.cooldown||[]).map(function(e){return e.name;}).join(', ');
@@ -4538,16 +4502,22 @@ function renderPicker(){
   scroll.innerHTML = html;
 }
 
-function buildExRow(name, detail, phase, phaseLabel){
-  var img = getImg(name);
-  var emoji = getEmoji({name:name, phase:phase});
+// 2.2 (P06/A08): resolve the row thumbnail by EXACT canonical variant (ref may be the
+// step object carrying {exerciseId, variantId}). No fuzzy name match, no remote GIF. When
+// no reviewed local asset exists, show a neutral line-icon placeholder — never a different
+// exercise's image. Accepts the exercise object (preferred) or a bare name (label only).
+function buildExRow(ref, detail, phase, phaseLabel){
+  var name = (ref && typeof ref==='object') ? (ref.name||'') : (ref||'');
+  var img = getImg(ref);
   var phaseCls = phase==='warm'?'badge-warm':phase==='main'?'badge-main':'badge-cool';
+  var placeholder = '<div class="fallback fc-media" aria-hidden="true" style="display:flex;align-items:center;justify-content:center">'
+    + (typeof icon==='function' ? icon('dumbbell',22) : '') + '</div>';
   var imgHtml;
   if(img){
-    imgHtml = '<img src="' + img + '" alt="" class="wopt-ex-img-el" data-fallback="' + emoji + '" onload="this.style.opacity=1" onerror="pickerImgErr(this)">'
-            + '<div class="fallback" id="fbk_' + encodeURIComponent(name).replace(/%/g,'_').slice(0,12) + '" style="display:none">' + emoji + '</div>';
+    imgHtml = '<img src="' + esc(img) + '" alt="" class="wopt-ex-img-el" onload="this.style.opacity=1" onerror="pickerImgErr(this)">'
+            + '<div class="fallback fc-media" style="display:none;align-items:center;justify-content:center">' + (typeof icon==='function'?icon('dumbbell',22):'') + '</div>';
   } else {
-    imgHtml = '<div class="fallback">' + emoji + '</div>';
+    imgHtml = placeholder;
   }
   return '<div class="wopt-ex-row">'
     + '<div class="wopt-ex-img">' + imgHtml + '</div>'
@@ -5032,7 +5002,7 @@ function updateTimerGiantCountUp(elapsed){
 }
 
 function updateExVisual(step){
-  var img = getImg(step.name);
+  var img = getImg(step);   // 2.2: resolve by EXACT canonical variant, not the display name
   var imgA = document.getElementById('ex-img-a');
   var fallback = document.getElementById('ex-fallback');
 
