@@ -99,10 +99,10 @@ test('AI: unexpected field rejected', () => {
   assert.ok(v.errors.some(e => /unexpected.*field/.test(e)));
 });
 
-test('AI: §14 missing cardio work block rejected', () => {
+test('AI: §14 missing cardio work block rejected (cardio requested by default)', () => {
   const v = validateAiPlan({ type: 'training', blocks: [goodBlock()] }, baseReq());
   assert.equal(v.valid, false);
-  assert.ok(v.errors.some(e => /mandatory cardio/.test(e)));
+  assert.ok(v.errors.some(e => /requested cardio work block/.test(e)));
 });
 
 test('AI: out-of-range sets and oversized plan rejected', () => {

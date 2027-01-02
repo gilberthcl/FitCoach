@@ -83,16 +83,25 @@ export function generateLocal(req) {
   const allowedFloor = (id) => { const ex = getExercise(id); return ex && okRestriction(ex) ? id : null; };
   const warmupId = allowedFloor('march_in_place') || allowedFloor('walk_easy');
   const cooldownId = allowedFloor('walk_easy') || allowedFloor('march_in_place');
-  const cardioPick = pickCardio(cardio, req, okRestriction);
+  // §2 (2.2): cardio is optional. When requested, it is part of the plan; when declined, no
+  // cardio WORK block is built and no floor walk/march is used as disguised cardio.
+  const wantCardio = req.includeCardio !== false;
+  const cardioPick = wantCardio ? pickCardio(cardio, req, okRestriction) : null;
 
-  // §14 cannot be met safely (no eligible cardio and every floor movement excluded):
-  // return rest/blocked — never a fake training session without its cardio block.
-  if (!cardioPick) {
+  // When cardio is requested but cannot be met safely (no eligible cardio and every floor
+  // movement excluded): return rest/blocked — never a fake training session without the
+  // cardio the user asked for.
+  if (wantCardio && !cardioPick) {
     return restNote('No hay una opción de cardio compatible con tus restricciones y equipo hoy. Un descanso o, si te lo han autorizado, una caminata suave es suficiente.');
+  }
+  // When cardio is declined, the session is strength-only: it needs at least one eligible
+  // strength movement, otherwise there is no safe session to build today.
+  if (!wantCardio && !strength.length) {
+    return restNote('Sin cardio y sin ejercicios de fuerza compatibles con tu equipo y restricciones hoy, no hay una sesión segura que construir. Descansa o, si te lo han autorizado, una caminata suave es suficiente.');
   }
 
   const budget = req.timeBudgetMin;
-  const warmupMin = 4, cardioMin = Math.min(15, Math.max(8, Math.round(budget * 0.35))), cooldownMin = 3;
+  const warmupMin = 4, cardioMin = wantCardio ? Math.min(15, Math.max(8, Math.round(budget * 0.35))) : 0, cooldownMin = 3;
   const strengthBudget = Math.max(0, budget - warmupMin - cardioMin - cooldownMin);
   const maxStrength = Math.max(0, Math.min(4, Math.floor(strengthBudget / 6)));
 
@@ -118,13 +127,18 @@ export function generateLocal(req) {
     }
   }
 
-  // Mandatory cardio work block (§14) — reserved inside the budget, never appended after.
-  blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: cardioPick.exercise.exerciseId, instanceId: cardioPick.instanceId, durationSec: cardioMin * 60 }));
+  // Cardio work block — included only when the user asked for it (§2). Reserved inside the
+  // budget, never appended after.
+  if (wantCardio && cardioPick) {
+    blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: cardioPick.exercise.exerciseId, instanceId: cardioPick.instanceId, durationSec: cardioMin * 60 }));
+  }
 
   // Cooldown: low-intensity floor movement, only if an allowed one exists.
   if (cooldownId) blocks.push(makeBlock({ phase: Phase.COOLDOWN, exerciseId: cooldownId, durationSec: cooldownMin * 60 }));
 
-  const note = 'Progresión moderada; detente si hay dolor o fatiga inusual. El bloque de cardio es parte del plan, no una cuota.';
+  const note = wantCardio
+    ? 'Progresión moderada; detente si hay dolor o fatiga inusual. El bloque de cardio es parte del plan, no una cuota.'
+    : 'Sesión de fuerza sin cardio, según tu elección. Progresión moderada; detente si hay dolor o fatiga inusual.';
   return makePlan({ mode: req.mode, locationId: req.locationId, provenance: Provenance.LOCAL, type: PlanType.TRAINING, blocks, requestHash: requestFingerprint(req), note });
 }
 
@@ -236,7 +250,13 @@ function semanticErrors(plan, req) {
   }
 
   if (workCount === 0) errors.push('training plan has no work blocks');
-  if (cardioWork === 0) errors.push('training plan is missing the mandatory cardio work block'); // §14
+  // §2 (2.2): cardio is required only when the request asked for it. When the user declined
+  // cardio, a cardio WORK block is a contract violation (no walk/march as disguised cardio).
+  if (req.includeCardio !== false) {
+    if (cardioWork === 0) errors.push('training plan is missing the requested cardio work block');
+  } else if (cardioWork > 0) {
+    errors.push('cardio was declined but the plan contains a cardio work block');
+  }
   const est = estimatePlanMinutes({ type, blocks });
   if (est > req.timeBudgetMin * 1.5 + 5) errors.push(`estimated time ${est}m exceeds budget ${req.timeBudgetMin}m`);
 
@@ -263,6 +283,9 @@ export function repairAiPlan(raw, req) {
     if (!isFloorExercise(ex.exerciseId) && ex.contentStatus === 'pending' && !req.policy.allowPendingContent) continue;
     if (ex.contentStatus === 'inactive') continue;
     const phase = [Phase.WARMUP, Phase.WORK, Phase.COOLDOWN].includes(b.phase) ? b.phase : Phase.WORK;
+    // §2 (2.2): when cardio was declined, drop any cardio WORK block the model produced so it
+    // cannot force cardio back in (warmup/cooldown floor movement is not a cardio work block).
+    if (req.includeCardio === false && phase === Phase.WORK && ex.movementType === MovementType.CARDIO) continue;
     if (ex.movementType === MovementType.REPS) {
       out.push(makeBlock({ phase, exerciseId: ex.exerciseId, instanceId: validInstance(b.instanceId, req), sets: clampInt(b.sets, SETS, 3), reps: clampReps(b.reps), restSec: clampInt(b.restSec, REST, 60) }));
     } else {
@@ -276,7 +299,8 @@ export function repairAiPlan(raw, req) {
     // nothing usable from the AI → signal caller to fall back to local
     return { type: PlanType.TRAINING, blocks: [], note: '' };
   }
-  if (!hasCardioWorkBlock(plan)) {
+  // §2 (2.2): only ensure a cardio work block when the user asked for cardio.
+  if (req.includeCardio !== false && !hasCardioWorkBlock(plan)) {
     const { cardio } = eligiblePools(req);
     const pick = pickCardio(cardio, req, okRestriction);
     if (!pick) return { type: PlanType.TRAINING, blocks: [], note: '' };  // no safe cardio → caller falls back to local/rest

@@ -17,12 +17,19 @@ export function makeRequest({
   mode = Mode.CALISTHENICS, locationId = null, instances = [],
   timeBudgetMin = 30, readiness = null, confirmedRestrictions = [],
   preferences = {}, history = [], restDay = false, policy = {}, dateLocal = null,
+  includeCardio = true,
 } = {}) {
   return {
     mode, locationId,
     instances: Array.isArray(instances) ? instances : [],
     timeBudgetMin: clampInt(timeBudgetMin, 5, 180, 30),
     readiness,
+    // §2 (2.2): cardio is OPTIONAL. The user's explicit choice is part of the request, so
+    // both the offline engine and the validated AI path honor it, and it is in the cache
+    // fingerprint. Default true preserves 2.1 behavior (cardio suggested on) for any caller
+    // that does not set it. false means: no cardio WORK block at all, and no walk/march used
+    // as disguised cardio — warmup/cooldown floor movement is unaffected.
+    includeCardio: includeCardio !== false,
     confirmedRestrictions: Array.isArray(confirmedRestrictions) ? confirmedRestrictions.slice() : [],
     preferences: preferences || {},
     history: Array.isArray(history) ? history : [],
@@ -54,7 +61,7 @@ export function requestFingerprint(req) {
   ).sort();
   const payload = JSON.stringify({
     d: req.dateLocal, m: req.mode, l: req.locationId, t: req.timeBudgetMin,
-    r: readinessBucket(req.readiness), rx: rxSig,
+    r: readinessBucket(req.readiness), rx: rxSig, cardio: req.includeCardio !== false,
     rest: req.restDay, inst: instSig, cat: req.catalogRevision, pol: req.policyVersion,
     pp: !!req.policy.allowPendingContent, sup: !!req.policy.allowSupervised, xp: req.policy.maxExperience || '',
   });
