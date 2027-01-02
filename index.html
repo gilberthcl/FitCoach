@@ -4608,6 +4608,7 @@ function startSelectedWorkout(){
 // action, STARTS it (which re-validates against current state through the same gate). Editing
 // is added in W1c. Opening/accepting/leaving a draft never writes an execution record.
 var wodWorkout = null, wodIdx = -1, wodAccepted = false;
+var wodEditMode = false, wodEditPlan = null, wodOrigPlan = null;
 function openWorkoutDetail(idx){
   if(idx==null || idx<0 || !pickerWorkouts[idx]) return;
   selectedPickerIdx = idx;
@@ -4615,6 +4616,7 @@ function openWorkoutDetail(idx){
 }
 function showWorkoutDetailScreen(wo, idx){
   wodWorkout = wo; wodIdx = (idx==null? selectedPickerIdx : idx); wodAccepted = false;
+  wodEditMode = false; wodEditPlan = null; wodOrigPlan = null;
   renderWorkoutDetail(wo);
   // reset the CTA to the un-accepted state
   var ab=document.getElementById('wod-accept-btn'), sb=document.getElementById('wod-start-btn');
@@ -4627,6 +4629,7 @@ function backToPicker(){
   if(pickerWorkouts && pickerWorkouts.length){ showScreen('picker'); } else { showScreen('home'); }
 }
 var _PATTERN_ES = { horizontal_push:'Empuje horizontal', vertical_push:'Empuje vertical', horizontal_pull:'Tracción horizontal', vertical_pull:'Tracción vertical', squat:'Sentadilla', hinge:'Bisagra de cadera', lunge:'Zancada', core:'Core', carry:'Transporte', rotation:'Rotación', isolation:'Aislamiento', locomotion:'Locomoción', mobility:'Movilidad' };
+function _exName(ex){ return (ex && ex.labels && (ex.labels.es||ex.labels.en)) || (ex&&ex.exerciseId) || 'Ejercicio'; }
 function _exMeta(step){
   // Resolve catalog metadata for a step WITHOUT ever surfacing an unknown id as text.
   try{ var t=_trainingLib(); var ex=t&&t.catalog&&step&&step.exerciseId?t.catalog.getExercise(step.exerciseId):null;
@@ -4653,6 +4656,7 @@ function _wodBlockRow(step, phase, detailText){
     + '</div>';
 }
 function renderWorkoutDetail(wo){
+  if(wodEditMode) return renderWorkoutDetailEdit();
   var scroll=document.getElementById('wod-scroll'); if(!scroll) return;
   var titleEl=document.getElementById('wod-title'); if(titleEl) titleEl.textContent = wo.title||'Rutina';
   var focusEs={ 'Upper Body':'Tren Superior','Lower Body':'Tren Inferior','Full Body':'Cuerpo Completo','Core':'Core' }[wo.focusArea]||wo.focusArea||'';
@@ -4685,8 +4689,127 @@ function renderWorkoutDetail(wo){
   (wo.cardio||[]).forEach(function(s){ html+=_wodBlockRow(s,'cardio', (s.duration?Math.round(s.duration/60)+' min':'')+' · ritmo cómodo'); });
   // Cooldown
   (wo.cooldown||[]).forEach(function(s){ html+=_wodBlockRow(s,'cool', (s.duration?Math.round(s.duration)+'s':'')); });
-  html+='<button class="btn btn-secondary btn-block" style="margin-top:14px" onclick="openLibraryModal()">Ver guía de ejercicios</button>';
+  html+='<button class="btn btn-secondary btn-block" style="margin-top:14px" onclick="enterWodEdit()">Editar rutina</button>';
+  html+='<button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="openLibraryModal()">Ver guía de ejercicios</button>';
   scroll.innerHTML=html;
+}
+
+// ── Bounded editor (2.2 §1 Q1.2). Edits apply STRUCTURED patches to a working copy of the
+// canonical plan and are RE-VALIDATED by the engine after every change; an invalid edit is
+// rejected atomically (the working copy is reverted) with a reason. No free text, no
+// arbitrary ids, no invented loads; the engine remains the authority. Editing invalidates a
+// prior acceptance — you re-accept the edited routine. "Deshacer" restores the original draft.
+function _clonePlan(p){ try{ return JSON.parse(JSON.stringify(p)); }catch(e){ return null; } }
+function enterWodEdit(){
+  if(!wodWorkout || !wodWorkout._plan){ showToast('Esta rutina no se puede editar.'); return; }
+  wodOrigPlan = _clonePlan(wodWorkout._plan);
+  wodEditPlan = _clonePlan(wodWorkout._plan);
+  wodEditMode = true; wodAccepted = false;
+  // accepting is only valid for the shown routine; leaving edit re-enables accept
+  var ab=document.getElementById('wod-accept-btn'), sb=document.getElementById('wod-start-btn');
+  if(ab){ ab.style.display='none'; } if(sb){ sb.style.display='none'; }
+  renderWorkoutDetailEdit();
+}
+function exitWodEdit(){
+  wodEditMode = false;
+  // Commit the edited plan into the shown workout wrapper (re-derived from the validated plan).
+  if(wodEditPlan){ var nw = planToLegacyWorkout(wodEditPlan); nw._plan = wodEditPlan; wodWorkout = nw; if(wodIdx>=0 && pickerWorkouts[wodIdx]) pickerWorkouts[wodIdx] = nw; }
+  var ab=document.getElementById('wod-accept-btn'), sb=document.getElementById('wod-start-btn');
+  if(ab){ ab.style.display='block'; ab.textContent='Aceptar rutina'; ab.disabled=false; }
+  if(sb){ sb.style.display='none'; }
+  renderWorkoutDetail(wodWorkout);
+}
+function wodUndo(){
+  if(wodOrigPlan){ wodEditPlan = _clonePlan(wodOrigPlan); renderWorkoutDetailEdit(); showToast('Cambios deshechos.'); }
+}
+// Try a candidate plan: validate against CURRENT request state; commit if valid, else reject.
+function _wodTryCommit(candidate){
+  var t=_trainingLib(); var req=buildSessionRequestFromProfile({});
+  if(!t || !t.planner || !req){ showToast('El motor no está disponible; no puedo validar el cambio.'); return false; }
+  var v=t.planner.validatePlan(candidate, req);
+  if(!v.valid){ showToast('Ese cambio deja la rutina inválida; se mantiene la anterior.'); return false; }
+  wodEditPlan = candidate; renderWorkoutDetailEdit(); return true;
+}
+function _wodStrengthBlockIdxs(){
+  var t=_trainingLib(); var out=[];
+  (wodEditPlan.blocks||[]).forEach(function(b,i){
+    var ex=t&&t.catalog?t.catalog.getExercise(b.exerciseId):null;
+    if(b.phase==='work' && ex && ex.movementType!==t.catalog.MovementType.CARDIO) out.push(i);
+  });
+  return out;
+}
+function wodAdjust(blockIdx, field, delta){
+  var cand=_clonePlan(wodEditPlan); var b=cand.blocks[blockIdx]; if(!b) return;
+  if(field==='sets'){ b.sets=(b.sets||3)+delta; }
+  else if(field==='reps'){ b.reps=(typeof b.reps==='number'?b.reps:10)+delta; }
+  else if(field==='rest'){ b.restSec=(b.restSec||60)+delta*5; }
+  _wodTryCommit(cand);
+}
+function wodRemoveBlock(blockIdx){
+  // Only optional strength/accessory blocks may be removed; validation ensures the plan still
+  // has ≥1 work block (and cardio when requested) or the removal is rejected atomically.
+  if(_wodStrengthBlockIdxs().length<=1){ showToast('No puedes quitar el único ejercicio de fuerza.'); return; }
+  var cand=_clonePlan(wodEditPlan); cand.blocks.splice(blockIdx,1);
+  if(_wodTryCommit(cand)) showToast('Ejercicio quitado.');
+}
+function wodSwap(blockIdx){
+  var t=_trainingLib(); var req=buildSessionRequestFromProfile({});
+  if(!t||!t.planner||!req) return;
+  var cur=wodEditPlan.blocks[blockIdx]; var curEx=t.catalog.getExercise(cur.exerciseId); if(!curEx) return;
+  var pools=t.planner.eligiblePools(req); var used=new Set((wodEditPlan.blocks||[]).map(function(b){return b.exerciseId;}));
+  // candidates: same movement pattern, eligible, not already in the plan
+  var cands=(pools.strength||[]).map(function(x){return x.exercise;}).filter(function(e){ return e.pattern===curEx.pattern && e.exerciseId!==cur.exerciseId && !used.has(e.exerciseId); });
+  if(!cands.length){ showToast('No hay otro ejercicio elegible con el mismo patrón.'); return; }
+  var next=cands[0];
+  var cand=_clonePlan(wodEditPlan); cand.blocks[blockIdx].exerciseId=next.exerciseId;
+  // keep type in sync with the new exercise so validation's movementType check passes
+  cand.blocks[blockIdx].type = next.movementType;
+  if(_wodTryCommit(cand)) showToast('Ejercicio sustituido por '+_exName(next)+'.');
+}
+function renderWorkoutDetailEdit(){
+  var scroll=document.getElementById('wod-scroll'); if(!scroll || !wodEditPlan) return;
+  var t=_trainingLib();
+  var titleEl=document.getElementById('wod-title'); if(titleEl) titleEl.textContent='Editar rutina';
+  var subEl=document.getElementById('wod-sub'); if(subEl) subEl.textContent='Ajusta dentro de límites seguros; cada cambio se revalida';
+  var html='';
+  html+='<p class="caption" style="color:var(--text-muted);font-size:12px;margin-bottom:10px">Cambia series, repeticiones o descanso, sustituye o quita un ejercicio. Cada cambio se valida; si deja la rutina insegura, se rechaza.</p>';
+  (wodEditPlan.blocks||[]).forEach(function(b,i){
+    var ex=t&&t.catalog?t.catalog.getExercise(b.exerciseId):null;
+    var nm=ex?_exName(ex):'Ejercicio';
+    var isCardio=ex&&t.catalog&&ex.movementType===t.catalog.MovementType.CARDIO;
+    var isStrength=b.phase==='work' && !isCardio;
+    var phaseEs={warmup:'Calentamiento',work:isCardio?'Cardio':'Principal',cooldown:'Enfriamiento'}[b.phase]||'';
+    html+='<div style="padding:10px 0;border-bottom:1px solid var(--border)">';
+    html+='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:600">'+esc(nm)+'</div><span class="wopt-chip chip-duration">'+phaseEs+'</span></div>';
+    if(isStrength && ex.movementType===t.catalog.MovementType.REPS){
+      html+='<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;align-items:center;font-size:13px">';
+      html+=_wodStepper('Series', b.sets||3, i, 'sets');
+      html+=_wodStepper('Reps', (typeof b.reps==='number'?b.reps:10), i, 'reps');
+      html+=_wodStepper('Descanso', (b.restSec||60)+'s', i, 'rest');
+      html+='</div>';
+      html+='<div style="display:flex;gap:8px;margin-top:8px">'
+        + '<button class="btn btn-ghost" style="flex:1;font-size:13px" onclick="wodSwap('+i+')">Sustituir</button>'
+        + '<button class="btn btn-ghost" style="flex:1;font-size:13px;color:var(--error)" onclick="wodRemoveBlock('+i+')">Quitar</button>'
+        + '</div>';
+    } else {
+      html+='<div class="caption" style="font-size:11px;color:var(--text-muted);margin-top:4px">'+(isCardio?'El cardio se cambia en «Configurar rutina».':'Calentamiento/enfriamiento fijos.')+'</div>';
+    }
+    html+='</div>';
+  });
+  html+='<div style="display:flex;gap:8px;margin-top:14px">'
+    + '<button class="btn btn-ghost" style="flex:1" onclick="wodUndo()">Deshacer cambios</button>'
+    + '<button class="btn btn-primary" style="flex:1" onclick="exitWodEdit()">Listo</button>'
+    + '</div>';
+  scroll.innerHTML=html;
+}
+function _wodStepper(label, val, blockIdx, field){
+  return '<div style="display:flex;flex-direction:column;align-items:center;gap:2px">'
+    + '<span style="font-size:11px;color:var(--text3)">'+esc(label)+'</span>'
+    + '<div style="display:flex;align-items:center;gap:6px">'
+      + '<button class="btn btn-icon-sm btn-ghost" onclick="wodAdjust('+blockIdx+',\''+field+'\',-1)">−</button>'
+      + '<span style="min-width:34px;text-align:center;font-weight:700">'+esc(String(val))+'</span>'
+      + '<button class="btn btn-icon-sm btn-ghost" onclick="wodAdjust('+blockIdx+',\''+field+'\',1)">+</button>'
+    + '</div></div>';
 }
 function acceptRoutine(){
   if(!wodWorkout){ showToast('No hay rutina para aceptar'); return; }

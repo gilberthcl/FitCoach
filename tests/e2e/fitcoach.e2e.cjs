@@ -1846,6 +1846,61 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 45d: 2.2 bounded editor (§1 Q1.2) — structured patches re-validated by the
+  //    engine; invalid edits rejected atomically; undo restores the original draft. Dev tools
+  //    on so strength blocks are eligible (content gate) and therefore editable. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => { window.__FC_DEV_TOOLS__ = true; localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'experienced', apiKey: '' })); });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      const settle = () => new Promise(r => setTimeout(r, 300));
+      try { store('train_allow_unreviewed', true); store('routine_cfg', { mode: 'calisthenics', minutes: 40, includeCardio: true, readiness: null }); } catch (e) {}
+      // build a plan that contains strength (dev allows pending content)
+      const req = buildSessionRequestFromProfile({});
+      out.devReqAllowsPending = !!(req && req.policy && req.policy.allowPendingContent);
+      const res = _trainingLib().planner.planSession(req, null);
+      const wo = planToLegacyWorkout(res.plan);
+      pickerWorkouts = [wo]; selectedPickerIdx = 0;
+      openWorkoutDetail(0); await settle();
+      enterWodEdit(); await settle();
+      const strIdxs = _wodStrengthBlockIdxs();
+      out.haveStrength = strIdxs.length >= 1;
+      const bi = strIdxs[0];
+      const setsBefore = wodEditPlan.blocks[bi].sets;
+      wodAdjust(bi, 'sets', 1); await settle();
+      out.setsIncremented = wodEditPlan.blocks[bi].sets === setsBefore + 1;
+      // push reps far out of range — engine must reject atomically (plan unchanged)
+      const repsBefore = wodEditPlan.blocks[bi].reps;
+      for (let k = 0; k < 40; k++) wodAdjust(bi, 'reps', 1);
+      await settle();
+      out.repsBoundedByEngine = wodEditPlan.blocks[bi].reps <= 30 && wodEditPlan.blocks[bi].reps >= (repsBefore);
+      // remove: blocked when only one strength left, allowed otherwise
+      const nStrength = _wodStrengthBlockIdxs().length;
+      wodRemoveBlock(_wodStrengthBlockIdxs()[0]); await settle();
+      const nAfter = _wodStrengthBlockIdxs().length;
+      out.removeBehaves = (nStrength > 1) ? (nAfter === nStrength - 1) : (nAfter === nStrength);
+      // undo restores the original plan
+      wodUndo(); await settle();
+      out.undoRestored = wodEditPlan.blocks[bi].sets === setsBefore;
+      // exit edit commits the (restored) plan and re-enables accept
+      exitWodEdit(); await settle();
+      out.acceptVisible = document.getElementById('wod-accept-btn').style.display !== 'none';
+      return out;
+    });
+    check('2.2-EDIT: dev request allows pending content so strength is eligible', r.devReqAllowsPending);
+    check('2.2-EDIT: the plan has at least one editable strength block', r.haveStrength);
+    check('2.2-EDIT: adjusting sets within bounds commits', r.setsIncremented);
+    check('2.2-EDIT: the engine bounds reps (out-of-range edits rejected atomically)', r.repsBoundedByEngine);
+    check('2.2-EDIT: remove respects the "keep ≥1 strength" rule', r.removeBehaves);
+    check('2.2-EDIT: undo restores the original draft', r.undoRestored);
+    check('2.2-EDIT: leaving edit re-enables Accept', r.acceptVisible);
+    await ctx.close();
+  }
+
   // ── Scenario 46: 2.2 exact exercise-media resolver (P06/A08) — resolves ONLY an approved
   //    LOCAL asset for the EXACT variant; no fuzzy name match, no remote URL, explicit
   //    unavailability when nothing is reviewed. ──
