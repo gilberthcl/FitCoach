@@ -15,30 +15,71 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FitCoach">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0a0a14">
+<meta name="theme-color" content="#141917">
+<script>
+/* 2.2 theme: apply the stored preference to <html> BEFORE first paint so there is no
+   dark/light flash. themePreference is a NON-sensitive appearance setting kept in plain
+   localStorage (never any health/API data), so it is readable before the secure store
+   boots. 'system' follows the OS only while selected. */
+(function(){
+  try{
+    var p = localStorage.getItem('fc_theme') || 'dark';
+    var eff = p;
+    if(p==='system'){
+      eff = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    } else if(p!=='light' && p!=='dark'){ eff='dark'; }
+    document.documentElement.setAttribute('data-theme', eff==='light'?'light':'dark');
+    var mc = document.querySelector('meta[name="theme-color"]');
+    if(mc) mc.setAttribute('content', eff==='light' ? '#F2F4EF' : '#141917');
+  }catch(e){ try{ document.documentElement.setAttribute('data-theme','dark'); }catch(_){} }
+})();
+</script>
 <title>FitCoach AI</title>
 <style>
 /* ═══════════════════════════════════════ TOKENS */
-:root{
+/* FitCoach Performance Intelligence — graphite/green contract palette (2.2).
+   Dark is the default and the existing users' theme. Light is the 2.2 contract
+   addition. Base tokens (bg/surface/accent/text/border/state colors) are defined
+   per-theme; every legacy alias below resolves through var() so it follows the
+   active theme automatically. The element carrying data-theme is <html>. */
+:root, [data-theme="dark"]{
   color-scheme: dark;
-  /* FitCoach Performance Intelligence — graphite/green contract palette (rev 2).
-     Legacy token names remapped to the new palette so every screen adopts it. */
-  --bg:#141917; --bg2:#1A211E; --surface:#1A211E; --surface2:#202925;
-  --card:#1A211E; --card2:#202925;
+  --bg:#141917; --surface:#1A211E; --surface2:#202925;
   --surface-hover:#29352F; --surface-strong:#303D35;
-  --accent:#D8EEA7; --accent2:#9CBCAF; --accent-glow:rgba(0,0,0,0);
-  --on-accent:#19241A; --accent-secondary:#9CBCAF; --on-secondary:#14251E;
-  --green:#A9D2B1; --green-dim:rgba(169,210,177,.15); --success:#A9D2B1;
-  --amber:#EBC27B; --amber-dim:rgba(235,194,123,.15); --warning:#EBC27B;
-  --red:#F1A5A1; --red-dim:rgba(241,165,161,.15); --error:#F1A5A1; --info:#ACCCD9;
+  --accent:#D8EEA7; --on-accent:#19241A;
+  --accent2:#9CBCAF; --on-secondary:#14251E;
   --text:#F1F2E9; --text2:#B9C3B9; --text3:#9AA89F;
-  --ink:#F1F2E9; --text-secondary:#B9C3B9; --text-muted:#9AA89F;
-  --border:#3A4840; --border2:#64766A; --line:#3A4840; --line-strong:#64766A;
+  --border:#3A4840; --border2:#64766A;
+  --success:#A9D2B1; --warning:#EBC27B; --error:#F1A5A1; --info:#ACCCD9;
+  --green-dim:rgba(169,210,177,.15); --amber-dim:rgba(235,194,123,.15); --red-dim:rgba(241,165,161,.15);
+  --shadow-overlay:0 12px 36px #00000066;
+}
+[data-theme="light"]{
+  color-scheme: light;
+  --bg:#F2F4EF; --surface:#FFFFFF; --surface2:#E8EDE6;
+  --surface-hover:#DCE5DB; --surface-strong:#D0DED1;
+  --accent:#375B33; --on-accent:#FFFFFF;
+  --accent2:#496B5A; --on-secondary:#FFFFFF;
+  --text:#19251E; --text2:#44594C; --text3:#58695D;
+  --border:#C4D0C6; --border2:#74887B;
+  --success:#30633E; --warning:#805418; --error:#A33432; --info:#356578;
+  --green-dim:#E1EFE3; --amber-dim:#F5E9D3; --red-dim:#F8E2E0;
+  --shadow-overlay:0 12px 36px #19251E26;
+}
+:root{
+  /* theme-invariant tokens + legacy aliases resolved dynamically via var() */
+  --accent-glow:rgba(0,0,0,0);
+  --bg2:var(--surface); --card:var(--surface); --card2:var(--surface2);
+  --accent-secondary:var(--accent2);
+  --green:var(--success); --amber:var(--warning); --red:var(--error);
+  --ink:var(--text); --text-secondary:var(--text2); --text-muted:var(--text3);
+  --line:var(--border); --line-strong:var(--border2);
   --hero-bg:#D8EEA7; --hero-ink:#19241A; --hero-muted:#435638;
+  --media-bg:#E8EAE4; --media-ink:#28342D;
   --r:12px; --rsm:8px; --rxs:4px;
   --radius-xs:4px; --radius-sm:8px; --radius:12px; --radius-lg:16px; --radius-pill:999px;
   --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:20px; --s-6:24px; --s-7:28px; --s-8:32px; --s-10:40px; --s-12:48px;
-  --shadow:none; --shadow-overlay:0 12px 36px #00000066;
+  --shadow:none;
   --fontp:Roboto,"Arial",system-ui,sans-serif; --number-font:Roboto,"Arial",system-ui,sans-serif;
   --content-max:680px; --nav-height:68px; --target:48px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -158,7 +199,7 @@ body{
 .today-card-meta{display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap}
 .today-meta-chip{
   display:flex;align-items:center;gap:5px;padding:5px 10px;
-  background:rgba(255,255,255,.07);border-radius:20px;
+  background:var(--surface2);border-radius:20px;
   font-size:12px;font-weight:600;color:var(--text2);
 }
 .today-start-btn{
@@ -233,7 +274,7 @@ body{
 }
 .ex-visual-img{
   width:100%;height:100%;object-fit:contain;
-  background:#111;
+  background:var(--media-bg);
   transition:opacity .4s ease;
 }
 .ex-visual-img.alt{position:absolute;top:0;left:0;width:50%;height:100%;object-fit:cover;border-right:2px solid var(--bg)}
@@ -1216,10 +1257,10 @@ body{
 .cal-cell.other-month .cal-num{ color:var(--text3);opacity:.4; }
 .cal-cell.today{border-color:var(--accent)!important;}
 .cal-cell.today .cal-num{color:var(--accent2);}
-.cal-cell.worked-out{background:rgba(45,212,160,.12);}
-.cal-cell.worked-out .cal-dot{background:#2dd4a0;}
-.cal-cell.missed{background:rgba(255,80,80,.08);}
-.cal-cell.missed .cal-dot{background:#ff5050;}
+.cal-cell.worked-out{background:var(--green-dim);}
+.cal-cell.worked-out .cal-dot{background:var(--success);}
+.cal-cell.missed{background:var(--red-dim);}
+.cal-cell.missed .cal-dot{background:var(--error);}
 .cal-cell.rest-day{background:transparent;opacity:.5;}
 .cal-cell.selected{border-color:var(--accent2)!important;background:var(--accent-dim);}
 .cal-cell .cal-kcal{
@@ -2665,6 +2706,9 @@ async function migratePinToHash(){
 window.addEventListener('DOMContentLoaded', function(){
   var logo = document.getElementById('pin-logo'); if(logo) logo.innerHTML = icon('dumbbell',54);
   if(typeof setNavIcons==='function') setNavIcons();
+  // Re-apply the theme now the DOM (and, on device, Capacitor) is live so the native
+  // status/navigation bars match the surface. The <head> script already set the web paint.
+  if(typeof applyTheme==='function') applyTheme();
   // Gate the startup decision on the encrypted store so sensitive data is read
   // from (and plaintext purged into) the secure cache before we branch.
   var _begun=false;
@@ -3525,6 +3569,7 @@ function renderProfile(){
   document.getElementById('prof-apikey-input').value = profile.apiKey||'';
   if(typeof renderTrainingSettings==='function') renderTrainingSettings();
   renderProfileWorkoutDays();
+  if(typeof renderThemeSettings==='function') renderThemeSettings();
   if(typeof renderNotifSettings==='function') renderNotifSettings();
   if(typeof renderUpdateSettings==='function') renderUpdateSettings();
 }
@@ -6592,8 +6637,8 @@ function renderCalendar(){
     var leg = document.createElement('div');
     leg.id = 'cal-legend-el';
     leg.className = 'cal-legend';
-    leg.innerHTML = '<div class="cal-legend-item"><div class="cal-legend-dot" style="background:#2dd4a0"></div>Entrené</div>'
-      + '<div class="cal-legend-item"><div class="cal-legend-dot" style="background:#ff5050"></div>Faltó</div>'
+    leg.innerHTML = '<div class="cal-legend-item"><div class="cal-legend-dot" style="background:var(--success)"></div>Entrené</div>'
+      + '<div class="cal-legend-item"><div class="cal-legend-dot" style="background:var(--error)"></div>Faltó</div>'
       + '<div class="cal-legend-item"><div class="cal-legend-dot" style="background:var(--border2)"></div>Descanso</div>';
     grid.insertAdjacentElement('afterend', leg);
   }
@@ -7271,6 +7316,11 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
     </div>
 
     <div class="section">
+      <div class="section-head"><h2>Apariencia</h2></div>
+      <div id="theme-area"></div>
+    </div>
+
+    <div class="section">
       <div class="section-head"><h2>Notificaciones</h2></div>
       <div id="notif-area" class="caption"></div>
     </div>
@@ -7534,6 +7584,65 @@ function icon(name, size){ size=size||24; return '<svg width="'+size+'" height="
 // ─── Platform helpers ───
 function _isNativePlatform(){ try{ return !!(window.Capacitor && (Capacitor.isNativePlatform?Capacitor.isNativePlatform():(Capacitor.platform&&Capacitor.platform!=='web'))); }catch(e){ return false; } }
 function _localNotif(){ try{ return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.LocalNotifications) || null; }catch(e){ return null; } }
+function _statusBar(){ try{ return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.StatusBar) || null; }catch(e){ return null; } }
+
+// ─── Appearance / theme (2.2, P09/A14) ─── dark | light | system.
+// themePreference is a NON-sensitive appearance setting kept in plain localStorage
+// (key 'fc_theme'), never alongside health/API data, so the <head> boot script can
+// apply it before first paint. 'system' follows the OS only while it is selected.
+var FC_THEME_BG = { dark:'#141917', light:'#F2F4EF' };
+function fcGetThemePref(){ try{ var p=localStorage.getItem('fc_theme'); return (p==='light'||p==='system')?p:'dark'; }catch(e){ return 'dark'; } }
+function fcEffectiveTheme(pref){
+  var p = pref || fcGetThemePref();
+  if(p==='system'){ try{ return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark'; }catch(e){ return 'dark'; } }
+  return p==='light'?'light':'dark';
+}
+function applyTheme(){
+  var eff = fcEffectiveTheme();
+  try{ document.documentElement.setAttribute('data-theme', eff); }catch(e){}
+  try{ var mc=document.querySelector('meta[name="theme-color"]'); if(mc) mc.setAttribute('content', FC_THEME_BG[eff]); }catch(e){}
+  // Sync native status/navigation bars so system chrome matches the surface.
+  try{
+    var SB=_statusBar();
+    if(SB){
+      if(SB.setStyle) SB.setStyle({ style: eff==='light' ? 'LIGHT' : 'DARK' }); // LIGHT = dark text on light bg
+      if(SB.setBackgroundColor) SB.setBackgroundColor({ color: FC_THEME_BG[eff] });
+    }
+  }catch(e){}
+  try{ var NB=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.NavigationBar; if(NB&&NB.setColor) NB.setColor({ color: FC_THEME_BG[eff], darkButtons: eff==='light' }); }catch(e){}
+}
+function setThemePreference(pref){
+  var p = (pref==='light'||pref==='system')?pref:'dark';
+  try{ localStorage.setItem('fc_theme', p); }catch(e){}
+  applyTheme();
+  if(typeof renderThemeSettings==='function') renderThemeSettings();
+}
+// React to OS changes ONLY while 'system' is selected.
+(function(){
+  try{
+    var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+    if(mq){ var h=function(){ if(fcGetThemePref()==='system') applyTheme(); };
+      if(mq.addEventListener) mq.addEventListener('change',h); else if(mq.addListener) mq.addListener(h); }
+  }catch(e){}
+})();
+function renderThemeSettings(){
+  var host=document.getElementById('theme-area'); if(!host) return;
+  var pref=fcGetThemePref();
+  var opts=[['dark','Oscuro'],['light','Claro'],['system','Sistema']];
+  var tiles=opts.map(function(o){
+    var key=o[0], label=o[1], sel=(pref===key);
+    // live swatch: dark + light sample surfaces drawn with literal contract colors
+    var sw='';
+    if(key==='dark') sw='<span style="display:block;width:100%;height:34px;border-radius:6px;background:#1A211E;border:1px solid #3A4840"><span style="display:block;width:38%;height:8px;margin:7px 0 0 7px;border-radius:3px;background:#D8EEA7"></span></span>';
+    else if(key==='light') sw='<span style="display:block;width:100%;height:34px;border-radius:6px;background:#FFFFFF;border:1px solid #C4D0C6"><span style="display:block;width:38%;height:8px;margin:7px 0 0 7px;border-radius:3px;background:#375B33"></span></span>';
+    else sw='<span style="display:block;width:100%;height:34px;border-radius:6px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(90deg,#1A211E 0 50%,#FFFFFF 50% 100%)"></span>';
+    return '<button type="button" class="theme-tile'+(sel?' selected':'')+'" role="radio" aria-checked="'+(sel?'true':'false')+'" onclick="setThemePreference(\''+key+'\')" '
+      + 'style="flex:1;min-width:0;padding:8px;border-radius:10px;border:2px solid '+(sel?'var(--accent)':'var(--line)')+';background:var(--surface2);cursor:pointer;text-align:center">'
+      + sw + '<span style="display:block;margin-top:6px;font-size:13px;font-weight:600;color:var(--text)">'+label+'</span></button>';
+  }).join('');
+  host.innerHTML = '<div role="radiogroup" aria-label="Tema de la aplicación" style="display:flex;gap:8px">'+tiles+'</div>'
+    + '<p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">El tema se guarda en este dispositivo. «Sistema» sigue la preferencia del teléfono.</p>';
+}
 
 // ─── Notifications ─── native (Capacitor Local Notifications) with a web fallback.
 // All reminder copy is deliberately neutral: it never pushes rapid weight loss, meal
