@@ -1668,7 +1668,7 @@ async function main() {
     check('FC21-UPD: a web build correctly reports non-native platform', r.native === false);
     check('FC21-UPD: updates area renders without throwing', !r.updThrew);
     check('FC21-UPD: web shows the manual-install note (no updater button off-Android)', /manualmente/i.test(r.updatesHtml) && !/Buscar actualizaciones/i.test(r.updatesHtml));
-    check('FC21-UPD: installed version 2.1.1 is shown', r.versionText === '2.1.1');
+    check('FC21-UPD: installed version 2.2.0 is shown', r.versionText === '2.2.0');
     check('FC21-NOTIF: notifications render without throwing on web', !r.notifThrew);
     check('FC21-NOTIF: web fallback offers the activation toggle (not a dead "unsupported" line)', /Activar notificaciones/i.test(r.notifHtml));
     await ctx.close();
