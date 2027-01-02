@@ -8109,6 +8109,15 @@ function setThemePreference(pref){
       if(mq.addEventListener) mq.addEventListener('change',h); else if(mq.addListener) mq.addListener(h); }
   }catch(e){}
 })();
+// Re-sync the native status/navigation bars when the app returns to the foreground, so the
+// system chrome always matches the current surface (§6). Uses WebView lifecycle events so no
+// extra Capacitor plugin is required; a no-op on the web.
+(function(){
+  try{
+    document.addEventListener('resume', function(){ try{ applyTheme(); }catch(e){} }, false);
+    document.addEventListener('visibilitychange', function(){ if(!document.hidden){ try{ applyTheme(); }catch(e){} } }, false);
+  }catch(e){}
+})();
 function renderThemeSettings(){
   var host=document.getElementById('theme-area'); if(!host) return;
   var pref=fcGetThemePref();
