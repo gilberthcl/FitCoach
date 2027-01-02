@@ -70,7 +70,7 @@ export const EQUIPMENT_TYPES = Object.freeze([
   { id: 'fan_bike', family: 'cardio', labels: { es: 'Bicicleta de aire', en: 'Fan bike' }, capabilities: [Capability.BIKE_FAN], accessoryTypes: [] },
   { id: 'elliptical', family: 'cardio', labels: { es: 'Elíptica', en: 'Elliptical' }, capabilities: [Capability.ELLIPTICAL], accessoryTypes: [] },
   { id: 'leg_press_seated', family: 'machine', labels: { es: 'Prensa de piernas sentada', en: 'Seated leg press' }, capabilities: [Capability.LEG_PRESS_MACHINE], accessoryTypes: [] },
-  { id: 'multigym', family: 'machine', labels: { es: 'Multiestación', en: 'Multi-gym station' }, capabilities: [Capability.CHEST_PRESS_MACHINE, Capability.PEC_DECK_MACHINE, Capability.LEG_EXTENSION_MACHINE], accessoryTypes: [] },
+  { id: 'multigym', family: 'machine', labels: { es: 'Multiestación', en: 'Multi-gym station' }, capabilities: [Capability.CHEST_PRESS_MACHINE, Capability.PEC_DECK_MACHINE, Capability.LEG_EXTENSION_MACHINE, Capability.SEATED_ROW_MACHINE], accessoryTypes: [] },
   { id: 'functional_trainer', family: 'cable', labels: { es: 'Estación de poleas', en: 'Functional trainer' }, capabilities: [Capability.CABLE], accessoryTypes: [Capability.CABLE_ROPE, Capability.CABLE_HANDLE, Capability.CABLE_STRAIGHT_BAR] },
   { id: 'smith', family: 'barbell', labels: { es: 'Máquina Smith', en: 'Smith machine' }, capabilities: [Capability.SMITH_BAR], accessoryTypes: [] },
   { id: 'squat_rack', family: 'barbell', labels: { es: 'Rack de sentadilla', en: 'Squat rack' }, capabilities: [Capability.BARBELL, Capability.FIXED_BAR], accessoryTypes: [] },
@@ -124,12 +124,63 @@ export const EXERCISES = Object.freeze([
   ex('cable_row', 'Remo en polea de pie', 'Standing cable row', Pattern.PULL, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE, Capability.CABLE_STRAIGHT_BAR)]),
   ex('rope_triceps_pushdown', 'Extensión de tríceps con cuerda', 'Rope triceps pushdown', Pattern.ARMS, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_ROPE)]),
   ex('cable_curl', 'Curl en polea', 'Cable curl', Pattern.ARMS, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE, Capability.CABLE_STRAIGHT_BAR)]),
-  ex('pallof_press', 'Press Pallof', 'Pallof press', Pattern.CORE, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE, Capability.BAND)], { laterality: 'unilateral' }),
+  // Pallof: the cable variant. The band variant is a DISTINCT exercise (band_pallof_press)
+  // with its own setup/anchor and media — ref/03 forbids collapsing cable and band Pallof.
+  ex('pallof_press', 'Press Pallof en polea', 'Cable Pallof press', Pattern.CORE, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE)], { laterality: 'unilateral' }),
   // — Pull requiring a bar/anchor AND supports (allOf): inverted row —
   //   bodyweight alone must NOT enable this (the F2 bug). It needs a secure bar/anchor.
-  ex('inverted_row', 'Remo invertido', 'Inverted row', Pattern.PULL, MovementType.REPS, Modality.CALISTHENICS, [any(Capability.FIXED_BAR, Capability.SMITH_BAR, Capability.RINGS, Capability.SUSPENSION_ANCHOR)]),
+  // Inverted row on a FIXED BAR or Smith bar. Ring and suspension rows are DISTINCT
+  // variants (ring_row, suspension_row) — ref/03 forbids reusing one asset across
+  // fixed-bar, ring and strap setups.
+  ex('inverted_row', 'Remo invertido en barra', 'Bar inverted row', Pattern.PULL, MovementType.REPS, Modality.CALISTHENICS, [any(Capability.FIXED_BAR, Capability.SMITH_BAR)]),
   // — Barbell / Smith (supervision-gated) —
-  ex('barbell_squat', 'Sentadilla con barra', 'Barbell squat', Pattern.SQUAT, MovementType.REPS, Modality.STRENGTH, [any(Capability.BARBELL, Capability.SMITH_BAR)], { supervisionRequired: true, minExperience: Experience.FAMILIAR }),
+  // Free-bar squat ONLY. The Smith-machine squat is a separate supervised variant
+  // (smith_machine_squat) — ref/03 forbids collapsing free bar and Smith.
+  ex('barbell_squat', 'Sentadilla con barra libre', 'Free-bar back squat', Pattern.SQUAT, MovementType.REPS, Modality.STRENGTH, [any(Capability.BARBELL)], { supervisionRequired: true, minExperience: Experience.FAMILIAR }),
+  // ═══════════ 2.2 catalog expansion (spec 04 / ref 03): exact-variant additions ═══════════
+  // Every entry below is a DISTINCT canonical definition, not an alias. All remain
+  // contentStatus PENDING (no shipped reviewed media). Equipment requirements are exact;
+  // an unavailable capability simply excludes the exercise from a session.
+  // — Calisthenics / floor / mobility —
+  ex('wall_push_up', 'Flexión en pared', 'Wall push-up', Pattern.PUSH, MovementType.REPS, Modality.CALISTHENICS, [], { variantOf: 'pushup', minExperience: Experience.NEW }),
+  ex('incline_push_up', 'Flexión inclinada', 'Incline push-up', Pattern.PUSH, MovementType.REPS, Modality.CALISTHENICS, [any(Capability.BENCH_FLAT, Capability.BENCH_ADJUSTABLE, Capability.STEP_BOX)], { variantOf: 'pushup' }),
+  ex('dead_bug', 'Dead bug', 'Dead bug', Pattern.CORE, MovementType.REPS, Modality.CALISTHENICS, []),
+  ex('bird_dog', 'Bird dog', 'Bird dog', Pattern.CORE, MovementType.REPS, Modality.CALISTHENICS, []),
+  ex('glute_bridge', 'Puente de glúteos', 'Glute bridge', Pattern.HINGE, MovementType.REPS, Modality.CALISTHENICS, []),
+  ex('side_plank', 'Plancha lateral', 'Side plank', Pattern.CORE, MovementType.ISOMETRIC, Modality.CALISTHENICS, [], { laterality: 'unilateral' }),
+  ex('ankle_circles', 'Círculos de tobillo', 'Ankle circles', Pattern.CORE, MovementType.TIMED, Modality.MOBILITY, []),
+  ex('bw_walking_lunge', 'Zancada caminando', 'Bodyweight walking lunge', Pattern.SQUAT, MovementType.REPS, Modality.CALISTHENICS, [], { laterality: 'unilateral' }),
+  // — Dumbbell + bench —
+  ex('db_bench_press', 'Press de banca con mancuernas', 'Dumbbell bench press', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL), any(Capability.BENCH_FLAT, Capability.BENCH_ADJUSTABLE)]),
+  ex('db_incline_press', 'Press inclinado con mancuernas', 'Dumbbell incline press', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL), any(Capability.BENCH_ADJUSTABLE)]),
+  ex('chest_supported_db_row', 'Remo con pecho apoyado', 'Chest-supported dumbbell row', Pattern.PULL, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL), any(Capability.BENCH_ADJUSTABLE)]),
+  ex('db_hammer_curl', 'Curl martillo con mancuernas', 'Dumbbell hammer curl', Pattern.ARMS, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL)]),
+  ex('db_squat', 'Sentadilla con mancuernas', 'Dumbbell squat', Pattern.SQUAT, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL)]),
+  ex('db_calf_raise', 'Elevación de pantorrilla con mancuernas', 'Dumbbell calf raise', Pattern.SQUAT, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL)]),
+  ex('db_floor_press', 'Press en el suelo con mancuernas', 'Dumbbell floor press', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.DUMBBELL)]),
+  // — Cable (exact attachment; dual-pulley station) —
+  ex('seated_cable_row', 'Remo sentado en máquina', 'Seated cable row', Pattern.PULL, MovementType.REPS, Modality.STRENGTH, [any(Capability.SEATED_ROW_MACHINE)]),
+  ex('standing_cable_chest_press', 'Press de pecho en polea de pie', 'Standing cable chest press', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE)]),
+  ex('cable_crossover', 'Cruce de poleas alto', 'Cable crossover', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE)]),
+  ex('low_cable_crossover', 'Cruce de poleas bajo', 'Low cable crossover', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE)]),
+  ex('face_pull', 'Face pull', 'Face pull', Pattern.PULL, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_ROPE)]),
+  ex('rope_overhead_triceps_extension', 'Extensión de tríceps sobre la cabeza con cuerda', 'Rope overhead triceps extension', Pattern.ARMS, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_ROPE)]),
+  ex('cable_hammer_curl', 'Curl martillo en polea', 'Cable hammer curl', Pattern.ARMS, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_ROPE)]),
+  ex('cable_wood_chop', 'Leñador en polea', 'Cable wood chop', Pattern.CORE, MovementType.REPS, Modality.STRENGTH, [any(Capability.CABLE), any(Capability.CABLE_HANDLE)], { laterality: 'unilateral' }),
+  // — Resistance bands (confirmed anchor) —
+  ex('band_row', 'Remo con banda', 'Band row', Pattern.PULL, MovementType.REPS, Modality.STRENGTH, [any(Capability.BAND)]),
+  ex('band_squat', 'Sentadilla con banda', 'Band squat', Pattern.SQUAT, MovementType.REPS, Modality.STRENGTH, [any(Capability.BAND)]),
+  ex('band_shoulder_press', 'Press de hombros con banda', 'Band shoulder press', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.BAND)]),
+  ex('band_pallof_press', 'Press Pallof con banda', 'Band Pallof press', Pattern.CORE, MovementType.REPS, Modality.STRENGTH, [any(Capability.BAND)], { laterality: 'unilateral' }),
+  // — Rings / suspension (distinct from fixed-bar inverted row) —
+  ex('ring_row', 'Remo en anillas', 'Ring row', Pattern.PULL, MovementType.REPS, Modality.CALISTHENICS, [any(Capability.RINGS)]),
+  ex('suspension_row', 'Remo en suspensión', 'Suspension row', Pattern.PULL, MovementType.REPS, Modality.CALISTHENICS, [any(Capability.SUSPENSION_ANCHOR)]),
+  // — Stability ball —
+  ex('stability_ball_crunch', 'Abdominal en balón', 'Stability-ball crunch', Pattern.CORE, MovementType.REPS, Modality.STRENGTH, [any(Capability.STABILITY_BALL)]),
+  // — Supervised free/Smith (gated; distinct from their counterparts) —
+  ex('smith_machine_squat', 'Sentadilla en máquina Smith', 'Smith machine squat', Pattern.SQUAT, MovementType.REPS, Modality.STRENGTH, [any(Capability.SMITH_BAR)], { supervisionRequired: true, minExperience: Experience.FAMILIAR }),
+  ex('barbell_bench_press', 'Press de banca con barra', 'Barbell bench press', Pattern.PUSH, MovementType.REPS, Modality.STRENGTH, [any(Capability.BARBELL), any(Capability.BENCH_FLAT)], { supervisionRequired: true, minExperience: Experience.FAMILIAR }),
+
   // — Cardio (one of these satisfies the daily cardio requirement; §14) —
   ex('walk_easy', 'Caminata suave', 'Easy walk', Pattern.CONDITIONING, MovementType.CARDIO, Modality.CARDIO, []),
   ex('march_in_place', 'Marcha en el lugar', 'March in place', Pattern.CONDITIONING, MovementType.CARDIO, Modality.CARDIO, []),
@@ -160,7 +211,7 @@ export function isCardio(exerciseOrId) {
 }
 
 /** Catalog revision tag — bump when the catalog changes so caches invalidate. */
-export const CATALOG_REVISION = '2.1.0-g1';
+export const CATALOG_REVISION = '2.2.0-c3';
 
 // ─────────────────────────── factory ───────────────────────────
 function ex(id, es, en, pattern, movementType, modality, eligibilityGroups, opts = {}) {
