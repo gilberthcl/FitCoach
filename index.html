@@ -1567,7 +1567,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
           <h2 class="hero-title" id="today-title">Sesión del día</h2>
           <p class="caption" id="today-sub">Claude diseñará tu entrenamiento según tu historial y progreso.</p>
           <div class="hero-meta" id="today-meta"><span id="today-chip-level"><svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-clock"/></svg> 30 min</span><span id="today-chip-day"><svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-train"/></svg> Día 1</span></div>
-          <button class="btn btn-dark btn-block" id="today-start-btn" onclick="openWizard()">Generar rutinas para hoy <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg></button>
+          <button class="btn btn-dark btn-block" id="today-start-btn" onclick="openRoutineConfig()">Generar rutinas para hoy <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg></button>
         </article>
       </div>
 
@@ -3048,7 +3048,7 @@ function initHome(){
     if(document.getElementById('today-eyebrow')) document.getElementById('today-eyebrow').textContent='Sesión del día';
     if(document.getElementById('today-title')) document.getElementById('today-title').textContent='Sesión del día';
     if(document.getElementById('today-sub'))   document.getElementById('today-sub').textContent='Claude diseñará tu entrenamiento según tu historial y progreso.';
-    if(btn){ btn.innerHTML='Generar rutinas para hoy '+HERO_ARROW; btn.onclick=openWizard; }
+    if(btn){ btn.innerHTML='Generar rutinas para hoy '+HERO_ARROW; btn.onclick=openRoutineConfig; }
   }
 
   // Check missed days
@@ -3152,7 +3152,7 @@ function resumeOrStartWorkout(){
     if(freshList){
       showPicker(freshList);
     } else {
-      openWizard();
+      openRoutineConfig();
     }
     return;
   }
@@ -3332,12 +3332,12 @@ function closeResumeAndRegenerate(){
   localStorage.removeItem('fc_today_workouts');
   localStorage.removeItem('fc_today_workout');
   currentWorkout = null;
-  openWizard();
+  openRoutineConfig();
 }
 
 function closeResumeAndStart(){
   document.getElementById('resume-modal').classList.remove('active');
-  if(!currentWorkout){ openWizard(); return; }
+  if(!currentWorkout){ openRoutineConfig(); return; }
   // Find the index in pickerWorkouts or reload from cache
   var cached = load('today_workouts', null);
   if(cached && cached.workouts){
@@ -3358,7 +3358,7 @@ function closeResumeAndPicker(){
   if(cached && cached.workouts){
     showPicker(cached.workouts);
   } else {
-    openWizard();
+    openRoutineConfig();
   }
 }
 
@@ -3562,7 +3562,7 @@ function handleStartWorkout(){
   if(existing && isSameDay(existing.generatedAt, new Date().toISOString())){
     showPicker(existing.workouts);
   } else {
-    generateWorkouts();
+    openRoutineConfig();
   }
 }
 
@@ -3795,11 +3795,28 @@ function renderLibraryList(){
   cont.innerHTML = html || '<p class="caption">No hay ejercicios en la biblioteca.</p>';
 }
 
+// 2.2 §1/§2: the per-session "Configurar rutina" choices. Defaults keep 2.1 behavior
+// (profile modality, profile duration, cardio suggested on). The config is the single place
+// these per-session knobs live; buildSessionRequestFromProfile merges it so BOTH the offline
+// engine and the validated AI path see the same request (and it is in the cache fingerprint).
+function _routineCfg(){
+  var c = load('routine_cfg', null) || {};
+  var mode = (['calisthenics','gym','mixed'].indexOf(c.mode)>=0) ? c.mode : load('train_mode','calisthenics');
+  var minutes = _num(c.minutes); if(minutes==null) minutes = _num(profile.minutesPerSession) || 30;
+  return {
+    mode: mode,
+    minutes: Math.max(10, Math.min(90, minutes)),
+    includeCardio: (c.includeCardio === false) ? false : true,   // default on
+    readiness: (c.readiness==='low'||c.readiness==='high') ? c.readiness : null,
+    lastStatus: c.lastStatus || null,   // informational only; never fabricates execution
+  };
+}
 function buildSessionRequestFromProfile(opts){
   opts = opts || {};
   var t = _trainingLib(); if(!t || !t.session) return null;
-  var mode = opts.mode || load('train_mode','calisthenics');
-  var timeBudget = _num(profile.minutesPerSession) || 30;
+  var cfg = _routineCfg();
+  var mode = opts.mode || cfg.mode;
+  var timeBudget = _num(opts.timeBudgetMin) || cfg.minutes || _num(profile.minutesPerSession) || 30;
   var locationId = opts.locationId || load('train_location', null);
   var instances = [];
   try { instances = t.inventory.readInstances(fc2.repo, locationId ? {locationId:locationId} : {}) || []; } catch(e){ instances = []; }
@@ -3817,9 +3834,10 @@ function buildSessionRequestFromProfile(opts){
   var isRest = (opts.restDay != null) ? !!opts.restDay : _todayIsRestDay();
   return t.session.makeRequest({
     mode: mode, locationId: locationId, instances: instances,
-    timeBudgetMin: timeBudget, readiness: opts.readiness || null,
+    timeBudgetMin: timeBudget, readiness: opts.readiness || cfg.readiness || null,
     confirmedRestrictions: _structuredRestrictions(),
     restDay: isRest, dateLocal: todayDateKey(),
+    includeCardio: cfg.includeCardio,   // §2: honor the user's explicit cardio choice
     policy: { allowPendingContent: allowUnreviewed },
   });
 }
@@ -4152,7 +4170,7 @@ async function generateWorkouts(dayData){
   if(!dayData){ var k=todayDateKey(); dayData=load('daylog_'+k,{dateKey:k,skipped:true,hardcoded_kcal_in:0,hardcoded_kcal_out:0,habit_flags:[]}); }
   if(!profile.apiKey){
     // F5: no API key is NOT a dead end — generate a safe offline session locally.
-    showGenOverlay('Generando sin conexión...','Sin clave de API: creo una sesión segura con el motor local (con cardio incluido). Añade tu clave en Ajustes para variantes con IA.');
+    showGenOverlay('Generando sin conexión...','Sin clave de API: creo una sesión segura con el motor local. Añade tu clave en Ajustes para variantes con IA.');
     var woOff = await generateOfflineWorkout({ restDay: _dayDataIsRest(dayData) });
     hideGenOverlay();
     if(!woOff) return;
@@ -4316,9 +4334,13 @@ async function generateWorkouts(dayData){
     'Block rules:',
     '- Use exerciseId values ONLY from the menu above. NEVER invent an id and NEVER use a display name as the id.',
     '- A reps exercise: provide sets + reps + restSec (omit durationSec). A cardio/timed exercise: provide durationSec (omit sets/reps).',
-    '- Structure each variant as: 1 warmup (march_in_place, durationSec 120-240), then 2-4 work strength blocks taken from the STRENGTH menu (omit these if the strength menu is empty), then EXACTLY ONE cardio work block (phase "work", a CARDIO menu id or march_in_place, durationSec 300-900), then 1 cooldown (walk_easy, durationSec 120-180).',
-    '- The single cardio WORK block is MANDATORY in every variant.',
-    '- Keep estimated total time near the target session length ('+(profile.minutesPerSession||30)+' min). Honor the rotation guidance, injuries and confirmed restrictions.',
+    (aiReq.includeCardio !== false
+      ? '- Structure each variant as: 1 warmup (march_in_place, durationSec 120-240), then 2-4 work strength blocks taken from the STRENGTH menu (omit these if the strength menu is empty), then EXACTLY ONE cardio work block (phase "work", a CARDIO menu id or march_in_place, durationSec 300-900), then 1 cooldown (walk_easy, durationSec 120-180).'
+      : '- Structure each variant as: 1 warmup (march_in_place, durationSec 120-240), then 3-5 work strength blocks taken from the STRENGTH menu, then 1 cooldown (walk_easy, durationSec 120-180). Do NOT add any cardio work block.'),
+    (aiReq.includeCardio !== false
+      ? '- The single cardio WORK block is REQUIRED in every variant (the user asked to include cardio).'
+      : '- The user chose NO cardio: do NOT include any cardio work block, and never use march_in_place or walk_easy as a cardio work block (warmup/cooldown only).'),
+    '- Keep estimated total time near the target session length ('+(aiReq.timeBudgetMin||profile.minutesPerSession||30)+' min). Honor the rotation guidance, injuries and confirmed restrictions.',
     '- NEVER include calories, kcal, deficit, compensation, targetDate or deadline fields. No escalation from a single session.',
     '- Make the 3 variants genuinely different in exercise selection where the menu allows.',
     '',
@@ -4424,7 +4446,7 @@ function showPicker(workouts){
   // local text. Any entry carrying stored free text is rebuilt; one without a usable plan is
   // dropped. If nothing survives, regenerate rather than render untrusted cache.
   var safe=[]; (workouts||[]).forEach(function(w){ var r=_rehydrateWorkout(w); if(r) safe.push(r); });
-  if(!safe.length){ openWizard(); return; }
+  if(!safe.length){ openRoutineConfig(); return; }
   workouts = safe;
   pickerWorkouts = workouts;
   selectedPickerIdx = -1;
@@ -5720,6 +5742,77 @@ function openWizard(){
   buildWizStepDots();
   showWizStep(WIZ_ORDER[0]);
   showScreen('wizard');
+}
+
+// ───────────────────── CONFIGURAR RUTINA (2.2 §1) ─────────────────────
+// A per-session config step that PRECEDES manual generation from any entry point. It is
+// separate from the daily wellness journal (that stays on openDailyCheckin) and reuses a
+// confirmed daily log for readiness without forcing a new check-in. It writes 'routine_cfg',
+// which buildSessionRequestFromProfile merges into the deterministic request (mode, minutes,
+// includeCardio, readiness), so both the offline engine and the validated AI path honor it.
+function openRoutineConfig(){
+  // Seed the config from saved preferences on first open, so nothing is silently defaulted.
+  var cur = load('routine_cfg', null);
+  if(!cur){
+    cur = { mode: load('train_mode','calisthenics'), minutes: (_num(profile.minutesPerSession)||30), includeCardio: true, readiness: null, lastStatus: null };
+    store('routine_cfg', cur);
+  }
+  // Reuse today's confirmed daily-log feeling as the readiness seed (do not force a check-in).
+  try{
+    var dl = load('daylog_'+todayDateKey(), null);
+    if(dl && cur.readiness==null){
+      if(dl.feeling==='low') cur.readiness='low'; else if(dl.feeling==='great') cur.readiness='high';
+      store('routine_cfg', cur);
+    }
+  }catch(e){}
+  renderRoutineConfig();
+  showScreen('routineconfig');
+}
+function closeRoutineConfig(){ showScreen('home'); }
+function rcSet(key, val){
+  var c = load('routine_cfg', {}) || {};
+  if(key==='readiness' && val==='normal') val = null;   // 'normal' clears to engine-null
+  c[key] = val;
+  store('routine_cfg', c);
+  renderRoutineConfig();
+}
+function renderRoutineConfig(){
+  var c = _routineCfg();
+  var rawReadiness = (load('routine_cfg',{})||{}).readiness || null;
+  ['calisthenics','gym','mixed'].forEach(function(m){ var el=document.getElementById('rc-mode-'+m); if(el) el.classList.toggle('selected', m===c.mode); });
+  [20,30,45,60].forEach(function(n){ var el=document.getElementById('rc-min-'+n); if(el) el.classList.toggle('selected', n===c.minutes); });
+  var on=document.getElementById('rc-cardio-on'), off=document.getElementById('rc-cardio-off');
+  if(on) on.classList.toggle('selected', c.includeCardio!==false);
+  if(off) off.classList.toggle('selected', c.includeCardio===false);
+  // readiness: 'normal' is represented as null in the stored config
+  document.getElementById('rc-ready-low') && document.getElementById('rc-ready-low').classList.toggle('selected', rawReadiness==='low');
+  document.getElementById('rc-ready-high') && document.getElementById('rc-ready-high').classList.toggle('selected', rawReadiness==='high');
+  document.getElementById('rc-ready-normal') && document.getElementById('rc-ready-normal').classList.toggle('selected', rawReadiness==null);
+  // equipment shortcut shown for gym/mixed (where the inventory actually constrains the plan)
+  var eqBtn=document.getElementById('rc-equip-btn');
+  if(eqBtn){ eqBtn.style.display = (c.mode==='gym'||c.mode==='mixed') ? 'block' : 'none'; var cnt=document.getElementById('rc-equip-count'); if(cnt){ try{ _renderEquipCount(); cnt.textContent = (document.getElementById('equip-count')||{}).textContent||''; }catch(e){} } }
+  var hint=document.getElementById('rc-mode-hint');
+  if(hint) hint.textContent = c.mode==='gym' ? 'Modo gimnasio: se priorizan las máquinas y el equipo que confirmaste.' : c.mode==='mixed' ? 'Modo mixto: combina ejercicios de gimnasio y sin equipo cuando ambos son elegibles.' : 'En casa: ejercicios sin equipo (calistenia) y cardio suave.';
+  var rhint=document.getElementById('rc-ready-hint');
+  if(rhint) rhint.textContent = rawReadiness==='low' ? 'Energía baja: el motor mantiene o reduce la carga; nunca la sube hoy.' : rawReadiness==='high' ? 'Con energía: el motor puede proponer un poco más dentro de límites seguros.' : 'Intensidad normal.';
+  // Last-routine status: shown ONLY when a prior session exists; never fabricates one.
+  var lastSec=document.getElementById('rc-last-section');
+  if(lastSec){
+    var prior = (typeof sessions!=='undefined' && sessions && sessions.length) ? sessions[sessions.length-1] : null;
+    if(prior){
+      lastSec.style.display='block';
+      var lbl=document.getElementById('rc-last-label');
+      if(lbl){ var d=prior.date?new Date(prior.date):null; var ds=(d&&!isNaN(d))?(d.getDate()+'/'+(d.getMonth()+1)):''; lbl.textContent='«'+(prior.title||'Sesión')+'»'+(ds?(' · '+ds):'')+' — ¿qué pasó con ella?'; }
+      var st=c.lastStatus;
+      ['completed','partial','skipped','unknown'].forEach(function(k){ var el=document.getElementById('rc-last-'+k); if(el) el.classList.toggle('selected', st===k); });
+    } else { lastSec.style.display='none'; }
+  }
+}
+function rcGenerate(){
+  // The config is already persisted; generation reads it via _routineCfg(). Reuse today's
+  // confirmed daily log (if any) so we never fabricate one, and go straight to generation.
+  var dd = load('daylog_'+todayDateKey(), null);
+  generateWorkouts(dd).catch(function(e){ hideGenOverlay(); showToast('Error: '+(e&&e.message||e)); });
 }
 
 function todayDateKey(){
@@ -7336,6 +7429,73 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
     </div>
   </div>
 </div>
+<!-- ══════════════════════════════════════════════════════ CONFIGURAR RUTINA (2.2 §1) -->
+<div id="screen-routineconfig" class="screen">
+  <div class="picker-topbar">
+    <button class="btn btn-icon-sm btn-ghost" onclick="closeRoutineConfig()">←</button>
+    <div class="picker-topbar-title">
+      <h2>Configurar rutina</h2>
+      <p>Ajusta la sesión de hoy antes de generar opciones</p>
+    </div>
+  </div>
+  <div class="picker-scroll" id="rc-scroll" style="padding:16px">
+    <div class="section" style="margin-bottom:18px">
+      <div class="section-head"><h2>¿Dónde entrenas hoy?</h2></div>
+      <div class="choice-grid" style="grid-template-columns:repeat(3,1fr)">
+        <button class="choice" id="rc-mode-calisthenics" onclick="rcSet('mode','calisthenics')">En casa</button>
+        <button class="choice" id="rc-mode-gym" onclick="rcSet('mode','gym')">Gimnasio</button>
+        <button class="choice" id="rc-mode-mixed" onclick="rcSet('mode','mixed')">Mixto</button>
+      </div>
+      <p class="caption" id="rc-mode-hint" style="color:var(--text-muted);font-size:11px;margin-top:8px"></p>
+      <button class="btn btn-secondary btn-block" id="rc-equip-btn" style="margin-top:10px;display:none" onclick="openEquipModal()">Mi equipamiento de hoy <span id="rc-equip-count" class="tag neutral" style="margin-left:6px"></span></button>
+    </div>
+
+    <div class="section" style="margin-bottom:18px">
+      <div class="section-head"><h2>Duración</h2></div>
+      <div class="choice-grid" style="grid-template-columns:repeat(4,1fr)">
+        <button class="choice" id="rc-min-20" onclick="rcSet('minutes',20)">20 min</button>
+        <button class="choice" id="rc-min-30" onclick="rcSet('minutes',30)">30 min</button>
+        <button class="choice" id="rc-min-45" onclick="rcSet('minutes',45)">45 min</button>
+        <button class="choice" id="rc-min-60" onclick="rcSet('minutes',60)">60 min</button>
+      </div>
+    </div>
+
+    <div class="section" style="margin-bottom:18px">
+      <div class="section-head"><h2>Cardio</h2></div>
+      <div class="choice-grid" style="grid-template-columns:repeat(2,1fr)">
+        <button class="choice" id="rc-cardio-on" onclick="rcSet('includeCardio',true)">Incluir cardio</button>
+        <button class="choice" id="rc-cardio-off" onclick="rcSet('includeCardio',false)">Sin cardio</button>
+      </div>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">El cardio es opcional. Si lo incluyes, el motor elige una opción compatible con tu equipo. Nunca se añade para compensar comida o un día omitido.</p>
+    </div>
+
+    <div class="section" id="rc-last-section" style="margin-bottom:18px;display:none">
+      <div class="section-head"><h2>Tu última rutina</h2></div>
+      <p class="caption" id="rc-last-label" style="margin-bottom:8px"></p>
+      <div class="choice-grid" style="grid-template-columns:repeat(2,1fr);gap:8px">
+        <button class="choice" id="rc-last-completed" onclick="rcSet('lastStatus','completed')">La completé</button>
+        <button class="choice" id="rc-last-partial" onclick="rcSet('lastStatus','partial')">La hice en parte</button>
+        <button class="choice" id="rc-last-skipped" onclick="rcSet('lastStatus','skipped')">No la hice</button>
+        <button class="choice" id="rc-last-unknown" onclick="rcSet('lastStatus','unknown')">No sé</button>
+      </div>
+      <p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Solo confirma lo que ya hiciste. No se inventan series, cargas ni duración.</p>
+    </div>
+
+    <div class="section" style="margin-bottom:18px">
+      <div class="section-head"><h2>¿Cómo te sientes hoy? <span style="font-weight:400;font-size:12px;color:var(--text-muted)">(opcional)</span></h2></div>
+      <div class="choice-grid" style="grid-template-columns:repeat(3,1fr)">
+        <button class="choice" id="rc-ready-low" onclick="rcSet('readiness','low')">Baja energía</button>
+        <button class="choice" id="rc-ready-normal" onclick="rcSet('readiness','normal')">Normal</button>
+        <button class="choice" id="rc-ready-high" onclick="rcSet('readiness','high')">Con energía</button>
+      </div>
+      <p class="caption" id="rc-ready-hint" style="color:var(--text-muted);font-size:11px;margin-top:8px"></p>
+    </div>
+  </div>
+  <div class="picker-cta">
+    <button class="picker-start-btn ready" id="rc-generate-btn" onclick="rcGenerate()">Generar opciones</button>
+  </div>
+</div>
+
 <!-- ══════════════════════════════════════════════════════ WORKOUT PICKER -->
 <div id="screen-picker" class="screen">
   <div class="picker-topbar">

@@ -1720,7 +1720,9 @@ async function main() {
       const regBtn = btns.find(x => /Registro del d/i.test(x.textContent || ''));
       out.journalBtnRoutesJournal = !!(regBtn && /openDailyCheckin/.test(regBtn.getAttribute('onclick') || ''));
       const genBtn = btns.find(x => /Generar rutinas/i.test(x.textContent || ''));
-      out.genBtnRoutesWizard = !!(genBtn && /openWizard/.test(genBtn.getAttribute('onclick') || ''));
+      // 2.2 §1: "Generar rutinas" now opens the routine CONFIG step (separate from the
+      // wellness journal), not the wellness wizard directly.
+      out.genBtnRoutesConfig = !!(genBtn && /openRoutineConfig/.test(genBtn.getAttribute('onclick') || ''));
       const dk = todayDateKey();
       try { removeKey('daylog_' + dk); } catch (e) {}
       try { removeKey('today_workouts'); } catch (e) {}
@@ -1743,12 +1745,56 @@ async function main() {
     });
     check('2.2-JOURNAL: openDailyCheckin and openWizard are distinct routes', r.fns);
     check('2.2-JOURNAL: "Registro del día" routes to the journal, not the training wizard', r.journalBtnRoutesJournal);
-    check('2.2-JOURNAL: "Generar rutinas" still routes to the workout wizard', r.genBtnRoutesWizard);
+    check('2.2-JOURNAL: "Generar rutinas" routes to the routine config step (not the journal)', r.genBtnRoutesConfig);
     check('2.2-JOURNAL: journal-only flag set and the wizard screen opens', r.journalOnlyFlag && r.onWizard);
     check('2.2-JOURNAL: journal saves offline with NO API key', r.savedEntry && !r.hadApiKey);
     check('2.2-JOURNAL: saving the journal NEVER generates a workout', r.noWorkoutGenerated);
     check('2.2-JOURNAL: after save it returns Home and resets the flag', r.backHome && r.flagReset);
     check('2.2-JOURNAL: an untouched field stays absent (null), never a default', r.sleepAbsent);
+    await ctx.close();
+  }
+
+  // ── Scenario 45b: 2.2 routine CONFIG step (§1/§2) — "Configurar rutina" collects modality,
+  //    duration and the cardio choice BEFORE generating; the offline engine honors them. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'new', apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      const settle = () => new Promise(r => setTimeout(r, 450));
+      try { removeKey('routine_cfg'); removeKey('today_workouts'); removeKey('daylog_' + todayDateKey()); } catch (e) {}
+      openRoutineConfig();
+      await settle();
+      out.onConfig = !!document.getElementById('screen-routineconfig') && document.getElementById('screen-routineconfig').classList.contains('active');
+      // choose: en casa, 45 min, NO cardio, con energía
+      rcSet('mode', 'calisthenics'); rcSet('minutes', 45); rcSet('includeCardio', false); rcSet('readiness', 'high');
+      const cfg = load('routine_cfg', {});
+      out.cfgPersisted = cfg.mode === 'calisthenics' && cfg.minutes === 45 && cfg.includeCardio === false && cfg.readiness === 'high';
+      // the request the engine will see reflects the config
+      const req = buildSessionRequestFromProfile({});
+      out.reqHonorsCardio = req && req.includeCardio === false;
+      out.reqHonorsTime = req && req.timeBudgetMin === 45;
+      // generate offline (no API key) and confirm the produced plan has NO cardio work block
+      await generateWorkouts(load('daylog_' + todayDateKey(), null));
+      await settle();
+      const bundle = load('today_workouts', null);
+      const wo = bundle && bundle.workouts && bundle.workouts[0];
+      const cardioBlocks = wo ? (wo.cardio || []).length : -1;
+      out.noCardioInPlan = wo && cardioBlocks === 0;
+      // now flip to include cardio and confirm the request flips too
+      rcSet('includeCardio', true);
+      out.reqCardioBack = buildSessionRequestFromProfile({}).includeCardio === true;
+      return out;
+    });
+    check('2.2-CONFIG: "Configurar rutina" screen opens before generation', r.onConfig);
+    check('2.2-CONFIG: the config (mode/minutes/cardio/readiness) persists', r.cfgPersisted);
+    check('2.2-CONFIG: the engine request honors the cardio choice', r.reqHonorsCardio);
+    check('2.2-CONFIG: the engine request honors the chosen duration', r.reqHonorsTime);
+    check('2.2-CONFIG: declining cardio yields an offline plan with no cardio block', r.noCardioInPlan);
+    check('2.2-CONFIG: re-including cardio flips the request back', r.reqCardioBack);
     await ctx.close();
   }
 
