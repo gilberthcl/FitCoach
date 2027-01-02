@@ -4505,7 +4505,7 @@ function renderPicker(){
     var totalEx = (wo.warmup||[]).length + (wo.exercises||[]).length + (wo.cardio||[]).length + (wo.cooldown||[]).length;
     var estMin = _estWorkoutMinutes(wo);
 
-    html += '<div class="wopt-card" id="wopt-'+idx+'" onclick="selectWorkout('+idx+')">'
+    html += '<div class="wopt-card" id="wopt-'+idx+'" onclick="openWorkoutDetail('+idx+')">'
       +'<div class="wopt-header">'
         +'<div class="wopt-number">'+(idx+1)+'</div>'
         +'<div class="wopt-info">'
@@ -4598,6 +4598,132 @@ function startSelectedWorkout(){
   runWo.generatedAt = new Date().toISOString();
   store('today_workout', runWo);
   currentWorkout = runWo;
+  showTodayReady();
+  startPlayer(runWo);
+}
+
+// ───────────────────── DETALLE DE RUTINA (2.2 §1) ─────────────────────
+// Tapping an option opens a read-only detail/preview. From here the user explicitly ACCEPTS
+// the routine (saves it as "programada" — never records execution) and then, as a SEPARATE
+// action, STARTS it (which re-validates against current state through the same gate). Editing
+// is added in W1c. Opening/accepting/leaving a draft never writes an execution record.
+var wodWorkout = null, wodIdx = -1, wodAccepted = false;
+function openWorkoutDetail(idx){
+  if(idx==null || idx<0 || !pickerWorkouts[idx]) return;
+  selectedPickerIdx = idx;
+  showWorkoutDetailScreen(pickerWorkouts[idx], idx);
+}
+function showWorkoutDetailScreen(wo, idx){
+  wodWorkout = wo; wodIdx = (idx==null? selectedPickerIdx : idx); wodAccepted = false;
+  renderWorkoutDetail(wo);
+  // reset the CTA to the un-accepted state
+  var ab=document.getElementById('wod-accept-btn'), sb=document.getElementById('wod-start-btn');
+  if(ab){ ab.style.display='block'; ab.textContent='Aceptar rutina'; ab.disabled=false; }
+  if(sb){ sb.style.display='none'; }
+  showScreen('wodetail');
+}
+function backToPicker(){
+  // Preserve the generated options (draft) and return to the selector.
+  if(pickerWorkouts && pickerWorkouts.length){ showScreen('picker'); } else { showScreen('home'); }
+}
+var _PATTERN_ES = { horizontal_push:'Empuje horizontal', vertical_push:'Empuje vertical', horizontal_pull:'Tracción horizontal', vertical_pull:'Tracción vertical', squat:'Sentadilla', hinge:'Bisagra de cadera', lunge:'Zancada', core:'Core', carry:'Transporte', rotation:'Rotación', isolation:'Aislamiento', locomotion:'Locomoción', mobility:'Movilidad' };
+function _exMeta(step){
+  // Resolve catalog metadata for a step WITHOUT ever surfacing an unknown id as text.
+  try{ var t=_trainingLib(); var ex=t&&t.catalog&&step&&step.exerciseId?t.catalog.getExercise(step.exerciseId):null;
+    if(ex) return { pattern:_PATTERN_ES[ex.pattern]||'', modality:ex.modality||'', known:true }; }catch(e){}
+  return { pattern:'', modality:'', known:false };
+}
+function _wodBlockRow(step, phase, detailText){
+  var meta=_exMeta(step);
+  var img = getImg(step);   // exact-variant resolver; null → offline placeholder
+  var media = img
+    ? '<img src="'+esc(img)+'" alt="" class="wopt-ex-img-el" onload="this.style.opacity=1" onerror="pickerImgErr(this)"><div class="fallback fc-media" style="display:none;align-items:center;justify-content:center">'+(typeof icon==='function'?icon('dumbbell',24):'')+'</div>'
+    : '<div class="fallback fc-media" aria-hidden="true" style="display:flex;align-items:center;justify-content:center">'+(typeof icon==='function'?icon('dumbbell',24):'')+'</div>';
+  var chips='';
+  if(meta.pattern) chips+='<span class="wopt-chip chip-core" style="margin-right:4px">'+esc(meta.pattern)+'</span>';
+  var phaseEs={warm:'Calentamiento',main:'Principal',cardio:'Cardio',cool:'Enfriamiento'}[phase]||'';
+  return '<div class="wod-ex-row" style="display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)">'
+    + '<div class="wopt-ex-img" style="flex-shrink:0">'+media+'</div>'
+    + '<div style="flex:1;min-width:0">'
+      + '<div class="wopt-ex-name" style="font-weight:600">'+esc(step.name||'Ejercicio')+'</div>'
+      + '<div class="wopt-ex-detail" style="font-size:12px;color:var(--text3)">'+esc(detailText)+'</div>'
+      + (chips?('<div style="margin-top:4px">'+chips+'</div>'):'')
+    + '</div>'
+    + '<span class="wopt-ex-phase '+(phase==='warm'?'badge-warm':phase==='cool'?'badge-cool':'badge-main')+'">'+phaseEs+'</span>'
+    + '</div>';
+}
+function renderWorkoutDetail(wo){
+  var scroll=document.getElementById('wod-scroll'); if(!scroll) return;
+  var titleEl=document.getElementById('wod-title'); if(titleEl) titleEl.textContent = wo.title||'Rutina';
+  var focusEs={ 'Upper Body':'Tren Superior','Lower Body':'Tren Inferior','Full Body':'Cuerpo Completo','Core':'Core' }[wo.focusArea]||wo.focusArea||'';
+  var estMin=_estWorkoutMinutes(wo);
+  var cfg=_routineCfg();
+  var modEs={calisthenics:'En casa',gym:'Gimnasio',mixed:'Mixto'}[cfg.mode]||'';
+  var totalEx=(wo.warmup||[]).length+(wo.exercises||[]).length+(wo.cardio||[]).length+(wo.cooldown||[]).length;
+  var hasCardio=(wo.cardio||[]).length>0;
+  var html='';
+  html+='<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">'
+    + (focusEs?'<span class="wopt-chip chip-full">'+esc(focusEs)+'</span>':'')
+    + '<span class="wopt-chip chip-duration">~'+estMin+' min</span>'
+    + (modEs?'<span class="wopt-chip chip-duration">'+esc(modEs)+'</span>':'')
+    + '<span class="wopt-chip chip-duration">'+totalEx+' ejercicios</span>'
+    + '<span class="wopt-chip '+(hasCardio?'chip-core':'chip-duration')+'">'+(hasCardio?'Con cardio':'Sin cardio')+'</span>'
+    + '</div>';
+  // Purpose: a fixed local line (never model text), framed around technique/recovery.
+  html+='<p class="caption" style="color:var(--text-muted);font-size:12px;margin-bottom:8px">Sesión equilibrada priorizando técnica y recuperación. Detente si hay dolor o fatiga inusual. No promete resultados de peso ni calorías.</p>';
+  if(typeof sessions!=='undefined' && sessions && sessions.length){
+    html+='<p class="caption" style="color:var(--text-muted);font-size:11px;margin-bottom:12px">Ajustada según tus sesiones recientes registradas (sin inventar datos).</p>';
+  }
+  // Warmup
+  (wo.warmup||[]).forEach(function(s){ html+=_wodBlockRow(s,'warm', (s.duration?Math.round(s.duration)+'s':'')); });
+  // Main
+  (wo.exercises||[]).forEach(function(s){
+    var d = s.timedHold ? ((s.duration||40)+'s · sostener') : ((s.sets||3)+'×'+(s.reps||'')+' reps · '+(s.restSeconds||45)+'s descanso');
+    html+=_wodBlockRow(s,'main', d);
+  });
+  // Cardio
+  (wo.cardio||[]).forEach(function(s){ html+=_wodBlockRow(s,'cardio', (s.duration?Math.round(s.duration/60)+' min':'')+' · ritmo cómodo'); });
+  // Cooldown
+  (wo.cooldown||[]).forEach(function(s){ html+=_wodBlockRow(s,'cool', (s.duration?Math.round(s.duration)+'s':'')); });
+  html+='<button class="btn btn-secondary btn-block" style="margin-top:14px" onclick="openLibraryModal()">Ver guía de ejercicios</button>';
+  scroll.innerHTML=html;
+}
+function acceptRoutine(){
+  if(!wodWorkout){ showToast('No hay rutina para aceptar'); return; }
+  // Re-validate against CURRENT state before saving (fail-closed). Accepting saves a
+  // programmed routine; it NEVER records execution.
+  var chk=_revalidateWorkoutPlan(wodWorkout);
+  if(!chk.ok){
+    showToast(chk.message || 'Esta rutina ya no es válida; genera una nueva.');
+    if(chk.rest) return;
+    var dd=load('daylog_'+todayDateKey(), { dateKey: todayDateKey() });
+    generateWorkouts(dd).catch(function(e){ hideGenOverlay(); showToast('Error: '+(e&&e.message||e)); });
+    return;
+  }
+  // Persist the accepted (programmed) routine — plan + wrapper, no execution record.
+  store('programmed_routine', { plan: chk.plan, acceptedAt: new Date().toISOString(), title: wodWorkout.title||'Rutina' });
+  wodAccepted = true;
+  var ab=document.getElementById('wod-accept-btn'), sb=document.getElementById('wod-start-btn');
+  if(ab){ ab.textContent='✓ Rutina aceptada'; ab.disabled=true; }
+  if(sb){ sb.style.display='block'; sb.className='picker-start-btn ready'; }
+  showToast('Rutina aceptada y guardada. Toca Iniciar cuando estés listo.');
+}
+function startAcceptedRoutine(){
+  if(!wodWorkout){ showToast('No hay rutina para iniciar'); return; }
+  // Explicit, separate from Accept. Re-validate AGAIN against current state, then run the
+  // player from the freshly-validated plan (never the wrapper's arrays).
+  var chk=_revalidateWorkoutPlan(wodWorkout);
+  if(!chk.ok){
+    showToast(chk.message || 'Esta rutina ya no es válida; genera una nueva.');
+    if(chk.rest) return;
+    var dd=load('daylog_'+todayDateKey(), { dateKey: todayDateKey() });
+    generateWorkouts(dd).catch(function(e){ hideGenOverlay(); showToast('Error: '+(e&&e.message||e)); });
+    return;
+  }
+  var runWo=planToLegacyWorkout(chk.plan);
+  runWo.generatedAt=new Date().toISOString();
+  store('today_workout', runWo);
+  currentWorkout=runWo;
   showTodayReady();
   startPlayer(runWo);
 }
@@ -7518,9 +7644,25 @@ function setElHtml(id,html){ var el=document.getElementById(id); if(el)el.innerH
   </div>
   <div class="picker-scroll" id="picker-scroll"></div>
   <div class="picker-cta">
-    <button class="picker-start-btn disabled" id="picker-start-btn" onclick="startSelectedWorkout()">
-      Selecciona y toca para ver detalles
+    <button class="picker-start-btn disabled" id="picker-start-btn" disabled>
+      Toca una opción para ver el detalle
     </button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════ DETALLE DE RUTINA (2.2 §1) -->
+<div id="screen-wodetail" class="screen">
+  <div class="picker-topbar">
+    <button class="btn btn-icon-sm btn-ghost" onclick="backToPicker()">←</button>
+    <div class="picker-topbar-title">
+      <h2 id="wod-title">Detalle de la rutina</h2>
+      <p id="wod-sub">Revisa los ejercicios antes de aceptar</p>
+    </div>
+  </div>
+  <div class="picker-scroll" id="wod-scroll" style="padding:16px"></div>
+  <div class="picker-cta" id="wod-cta">
+    <button class="picker-start-btn ready" id="wod-accept-btn" onclick="acceptRoutine()">Aceptar rutina</button>
+    <button class="picker-start-btn" id="wod-start-btn" style="display:none;margin-top:8px" onclick="startAcceptedRoutine()">▶ Iniciar ahora</button>
   </div>
 </div>
 

@@ -1798,6 +1798,54 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 45c: 2.2 detail → accept → start lifecycle (§1) — tapping an option opens a
+  //    preview; Accept saves a programmed routine WITHOUT recording execution; Start is a
+  //    separate explicit action that runs the validated plan in the player. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'new', apiKey: '' })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      const settle = () => new Promise(r => setTimeout(r, 450));
+      try { removeKey('routine_cfg'); removeKey('today_workouts'); removeKey('programmed_routine'); removeKey('today_workout'); removeKey('daylog_' + todayDateKey()); } catch (e) {}
+      store('routine_cfg', { mode: 'calisthenics', minutes: 30, includeCardio: true, readiness: null, lastStatus: null });
+      await generateWorkouts(null);   // offline, no API key
+      await settle();
+      out.haveOptions = Array.isArray(pickerWorkouts) && pickerWorkouts.length >= 1;
+      const sessionsBefore = (typeof sessions !== 'undefined' && sessions) ? sessions.length : 0;
+      openWorkoutDetail(0);
+      await settle();
+      out.onDetail = !!document.getElementById('screen-wodetail') && document.getElementById('screen-wodetail').classList.contains('active');
+      out.detailHasRows = (document.getElementById('wod-scroll').innerHTML || '').indexOf('wod-ex-row') !== -1;
+      out.noProgrammedYet = load('programmed_routine', null) === null;
+      const startBtn = document.getElementById('wod-start-btn');
+      out.startHiddenBeforeAccept = startBtn && startBtn.style.display === 'none';
+      // Accept
+      acceptRoutine();
+      await settle();
+      const prog = load('programmed_routine', null);
+      out.programmedSaved = !!(prog && prog.plan && prog.acceptedAt);
+      out.startVisibleAfterAccept = startBtn && startBtn.style.display !== 'none';
+      out.acceptNoExecution = ((typeof sessions !== 'undefined' && sessions) ? sessions.length : 0) === sessionsBefore && load('today_workout', null) === null;
+      // Start (separate explicit action)
+      startAcceptedRoutine();
+      await settle();
+      out.onPlayerAfterStart = !!document.getElementById('screen-player') && document.getElementById('screen-player').classList.contains('active');
+      out.todayWorkoutStored = !!load('today_workout', null);
+      return out;
+    });
+    check('2.2-DETAIL: tapping an option opens the detail/preview screen', r.onDetail);
+    check('2.2-DETAIL: the detail lists the exercise blocks', r.detailHasRows);
+    check('2.2-DETAIL: no programmed routine and Start hidden before Accept', r.noProgrammedYet && r.startHiddenBeforeAccept);
+    check('2.2-DETAIL: Accept saves a programmed routine', r.programmedSaved);
+    check('2.2-DETAIL: Accept reveals Start and records NO execution', r.startVisibleAfterAccept && r.acceptNoExecution);
+    check('2.2-DETAIL: Start is a separate action that runs the player', r.onPlayerAfterStart && r.todayWorkoutStored);
+    await ctx.close();
+  }
+
   // ── Scenario 46: 2.2 exact exercise-media resolver (P06/A08) — resolves ONLY an approved
   //    LOCAL asset for the EXACT variant; no fuzzy name match, no remote URL, explicit
   //    unavailability when nothing is reviewed. ──
