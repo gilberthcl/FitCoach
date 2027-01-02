@@ -31,6 +31,7 @@ import * as trainingExecution from '../training/execution.mjs';
 import * as trainingMedia from '../training/media.mjs';
 import * as trainingSources from '../training/sources.mjs';
 import * as trainingMuscles from '../training/muscles.mjs';
+import * as trainingAdaptation from '../training/adaptation.mjs';
 import * as updater from '../updates/updater.mjs';
 import * as nutrition from '../nutrition/review.mjs';
 import * as dayReview from '../ai/review.mjs';   // B01: AI day-review trust contract (IDs only)
@@ -48,6 +49,7 @@ const training = {
   media: trainingMedia,
   sources: trainingSources,
   muscles: trainingMuscles,
+  adaptation: trainingAdaptation,
 };
 
 const lib = { aiClient, aiKeys, guardrails, consent, prompts, ingestion, glp1, analytics, training, updater, nutrition, dayReview };

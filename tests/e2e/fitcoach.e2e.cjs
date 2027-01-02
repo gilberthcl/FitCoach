@@ -1904,6 +1904,49 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 45e: 2.2 deterministic adaptive loop end-to-end (§3) — a confirmed execution
+  //    with recorded discomfort on an exercise excludes it from the NEXT generated session,
+  //    driven entirely through the app's real request builder (_buildFeedbackHistory). ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => { window.__FC_DEV_TOOLS__ = true; localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'experienced', apiKey: '' })); });
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      try { store('train_allow_unreviewed', true); store('routine_cfg', { mode: 'calisthenics', minutes: 45, includeCardio: false, readiness: null }); } catch (e) {}
+      const t = _trainingLib();
+      const req0 = buildSessionRequestFromProfile({});
+      out.reqHasFeedbackArray = Array.isArray(req0.feedbackHistory);
+      const res0 = t.planner.planSession(req0, null);
+      const victim = (res0.plan.blocks.find((x) => x.phase === 'work' && x.type !== 'cardio') || {}).exerciseId;
+      out.haveVictim = !!victim;
+      // seed a CONFIRMED execution that recorded discomfort on the victim exercise
+      const exec = t.execution.startExecution({ plan: res0.plan });
+      t.execution.recordSet(exec, { exerciseId: victim, setIndex: 0, plannedReps: 8, actualReps: 8, pain: 2 });
+      t.execution.finalize(exec, 'complete');
+      await t.execution.saveExecution(fc2.repo, exec);
+      const req1 = buildSessionRequestFromProfile({});
+      out.feedbackBuilt = req1.feedbackHistory.length >= 1 && req1.feedbackHistory[0].confirmed === true;
+      const res1 = t.planner.planSession(req1, null);
+      const ids1 = res1.plan.blocks.filter((x) => x.phase === 'work').map((x) => x.exerciseId);
+      out.victimExcluded = victim && !ids1.includes(victim);
+      // resolving the discomfort lets it return
+      store('pain_resolved', [victim]);
+      const req2 = buildSessionRequestFromProfile({});
+      const res2 = t.planner.planSession(req2, null);
+      // after resolution the victim is eligible again (may or may not be picked, but NOT blocked)
+      const blockedStill = t.adaptation && t.adaptation.blockedByPain([victim], req2.feedbackHistory, req2.painResolved).has(victim);
+      out.resolutionClearsBlock = !blockedStill;
+      return out;
+    });
+    check('2.2-ADAPT: the request builder supplies a confirmed feedback history', r.reqHasFeedbackArray && r.feedbackBuilt);
+    check('2.2-ADAPT: confirmed discomfort excludes that exercise from the next session', r.haveVictim && r.victimExcluded);
+    check('2.2-ADAPT: marking the discomfort resolved clears the block', r.resolutionClearsBlock);
+    await ctx.close();
+  }
+
   // ── Scenario 46: 2.2 exact exercise-media resolver (P06/A08) — resolves ONLY an approved
   //    LOCAL asset for the EXACT variant; no fuzzy name match, no remote URL, explicit
   //    unavailability when nothing is reviewed. ──

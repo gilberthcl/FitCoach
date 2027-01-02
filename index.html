@@ -3849,8 +3849,40 @@ function buildSessionRequestFromProfile(opts){
     confirmedRestrictions: _structuredRestrictions(),
     restDay: isRest, dateLocal: todayDateKey(),
     includeCardio: cfg.includeCardio,   // §2: honor the user's explicit cardio choice
+    feedbackHistory: _buildFeedbackHistory(),            // §3: deterministic adaptive loop
+    painResolved: load('pain_resolved', []) || [],
     policy: { allowPendingContent: allowUnreviewed },
   });
+}
+// §3: derive the confirmed per-exercise feedback history the adaptive loop consumes, STRICTLY
+// from confirmed engine executions (the source of truth). Per-exercise pain comes from the
+// recorded sets; the session-level difficulty rating (muy fácil / perfecto / muy difícil) is
+// joined by execution id and applied to the exercises that session actually performed. Absence
+// of an execution is never a signal. Fails closed to [] so generation never breaks on read.
+function _buildFeedbackHistory(){
+  try{
+    var t=_trainingLib(); if(!t||!t.execution||!_fc2Ready()) return [];
+    var execs = t.execution.readExecutions(fc2.repo) || [];
+    var ratingByExec = {};
+    (sessions||[]).forEach(function(s){
+      if(s && s.execId) ratingByExec[s.execId] = (['easy','right','hard'].indexOf(s.feedback)>=0 ? s.feedback : null);
+    });
+    var out = [];
+    execs.forEach(function(ex){
+      if(!ex || ex.status!=='complete') return;            // confirmed sessions only
+      var date = (ex.startedAt||'').slice(0,10) || null;
+      var rating = ratingByExec['exec_'+(ex.planId||'')] || null;
+      var per = {};
+      (ex.sets||[]).forEach(function(st){
+        if(!st || !st.exerciseId) return;
+        var e = per[st.exerciseId] || (per[st.exerciseId] = { feedback: rating, pain: false });
+        if(typeof st.pain==='number' && st.pain>0) e.pain = true;
+      });
+      if(Object.keys(per).length) out.push({ date: date, confirmed: true, perExercise: per });
+    });
+    out.sort(function(a,b){ return (a.date||'')<(b.date||'') ? -1 : (a.date||'')>(b.date||'') ? 1 : 0; });
+    return out;
+  }catch(e){ return []; }
 }
 // Single source of truth for "today is a rest day", read from the persisted day log.
 function _todayIsRestDay(){

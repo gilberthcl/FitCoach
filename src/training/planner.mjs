@@ -18,6 +18,7 @@ import {
   Mode, Phase, Provenance, PlanType, makeBlock, makePlan,
   requestFingerprint, hasCardioWorkBlock, estimatePlanMinutes,
 } from './session.mjs';
+import { adaptationFor, blockedByPain, AdaptAction } from './adaptation.mjs';
 
 const FORBIDDEN = ['kcal', 'kcalBurn', 'caloriesBurned', 'calories', 'compensate', 'compensation', 'deficit', 'burnTarget', 'targetDate', 'deadline'];
 const SETS = [1, 6], REPS = [1, 30], DUR = [10, 3600], REST = [0, 600], MAX_BLOCKS = 12, MAX_SAME = 3;
@@ -76,7 +77,14 @@ export function generateLocal(req) {
 
   if (req.restDay) return restNote('El descanso es válido y parte del progreso.');
 
-  const { strength, cardio } = eligiblePools(req);
+  let { strength, cardio } = eligiblePools(req);
+  // §3: exclude exercises blocked by a confirmed, unresolved discomfort (a SINGLE pain report
+  // blocks immediately — we never wait for two). Absence of feedback never blocks anything.
+  const fbHistory = Array.isArray(req.feedbackHistory) ? req.feedbackHistory : [];
+  if (fbHistory.length) {
+    const painBlocked = blockedByPain(strength.map(x => x.exercise.exerciseId), fbHistory, req.painResolved);
+    if (painBlocked.size) strength = strength.filter(x => !painBlocked.has(x.exercise.exerciseId));
+  }
   // Floor movements (march/walk) need no equipment, but a confirmed restriction can
   // still exclude them — never program an excluded movement (FC21-C02). Pick the first
   // ALLOWED floor id for each role; null means that phase is omitted / unavailable.
@@ -121,8 +129,16 @@ export function generateLocal(req) {
     if (exercise.movementType === MovementType.ISOMETRIC || exercise.movementType === MovementType.TIMED) {
       blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: exercise.exerciseId, instanceId, durationSec: 40, restSec: 45 }));
     } else {
-      const prev = lastReps[exercise.exerciseId];
-      const reps = Math.min((Number.isInteger(prev) ? prev : 7) + 1, 12);   // moderate, bounded; no % jumps
+      // §3: progression is not silent. Default to maintaining the last confirmed reps (or a
+      // moderate baseline). Two confirmed "muy difícil" reduce; we never auto-increase here —
+      // a "muy fácil" streak is surfaced as a PROPOSAL the user accepts, not applied silently.
+      const prev = Number.isInteger(lastReps[exercise.exerciseId]) ? lastReps[exercise.exerciseId] : 8;
+      let reps = prev;
+      if (fbHistory.length) {
+        const adapt = adaptationFor(exercise.exerciseId, fbHistory, { recovery: req.readiness, energy: req.readiness });
+        if (adapt.action === AdaptAction.REDUCE) reps = Math.max(6, prev - 1);
+      }
+      reps = Math.min(Math.max(6, reps), 12);   // bounded; no % jumps, no invented loads
       blocks.push(makeBlock({ phase: Phase.WORK, exerciseId: exercise.exerciseId, instanceId, sets: 3, reps, restSec: 60 }));
     }
   }

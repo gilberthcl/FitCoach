@@ -17,7 +17,7 @@ export function makeRequest({
   mode = Mode.CALISTHENICS, locationId = null, instances = [],
   timeBudgetMin = 30, readiness = null, confirmedRestrictions = [],
   preferences = {}, history = [], restDay = false, policy = {}, dateLocal = null,
-  includeCardio = true,
+  includeCardio = true, feedbackHistory = [], painResolved = [],
 } = {}) {
   return {
     mode, locationId,
@@ -34,6 +34,10 @@ export function makeRequest({
     preferences: preferences || {},
     history: Array.isArray(history) ? history : [],
     restDay: !!restDay,
+    // §3: confirmed per-exercise feedback history (oldest→newest) + ids the user has marked
+    // pain-resolved. Used by the deterministic adaptive loop; absence is never a signal.
+    feedbackHistory: Array.isArray(feedbackHistory) ? feedbackHistory : [],
+    painResolved: Array.isArray(painResolved) ? painResolved.slice() : [],
     dateLocal: dateLocal || localDateKey(),
     catalogRevision: CATALOG_REVISION,
     policyVersion: POLICY_VERSION,
@@ -64,6 +68,13 @@ export function requestFingerprint(req) {
     r: readinessBucket(req.readiness), rx: rxSig, cardio: req.includeCardio !== false,
     rest: req.restDay, inst: instSig, cat: req.catalogRevision, pol: req.policyVersion,
     pp: !!req.policy.allowPendingContent, sup: !!req.policy.allowSupervised, xp: req.policy.maxExperience || '',
+    // §3: fold the confirmed feedback + resolved-pain set into the key so adaptation changes
+    // (a new discomfort, an easy/hard streak, a resolution) produce a fresh plan, not a stale
+    // cached one. Only confirmed sessions and the exercise-level feedback/pain matter here.
+    fb: (req.feedbackHistory || []).filter(s => s && s.confirmed === true).map(s =>
+      Object.keys(s.perExercise || {}).sort().map(id => id + ':' + (s.perExercise[id].feedback || '') + (s.perExercise[id].pain ? '!' : '')).join(',')
+    ).join(';'),
+    pr: (req.painResolved || []).slice().sort().join(','),
   });
   return 'plan_' + djb2(payload);
 }
