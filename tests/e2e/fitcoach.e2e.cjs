@@ -1947,6 +1947,45 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 45f: 2.2 Health — "Controles y laboratorio" (§5 deliverable 2) surfaces
+  //    confirmed non-weight observations by real measurement date, value+unit+source, and
+  //    acknowledges undated values WITHOUT placing them on the timeline. ──
+  {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'new', apiKey: '', glp1OptIn: true })));
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      try { profile.glp1OptIn = true; } catch (e) {}
+      const orig = fc2.repo.listByKind.bind(fc2.repo);
+      fc2.repo.listByKind = (k) => (k === 'observation') ? [
+        { id: 'obs_1', data: { metric: 'hba1c', canonical: { value: 6.1, unit: '%' }, measuredAt: '2027-01-02', source: 'documento' } },
+        { id: 'obs_2', data: { metric: 'glucose', canonical: { value: 95, unit: 'mg/dL' }, measuredAt: '2026-12-15' } },
+        { id: 'obs_3', data: { metric: 'ldl', canonical: { value: 110, unit: 'mg/dL' } } },   // no measuredAt → undated
+        { id: 'obs_4', data: { metric: 'body_weight', canonical: { value: 80, unit: 'kg' }, measuredAt: '2027-01-02' } },
+      ] : orig(k);
+      try {
+        renderHealth();
+        const body = document.getElementById('health-body').innerHTML;
+        out.hasSection = body.indexOf('Controles y laboratorio') !== -1;
+        out.hasHba1c = body.indexOf('HbA1c') !== -1 && body.indexOf('6,1') !== -1;
+        out.hasGlucose = body.indexOf('Glucosa') !== -1 && body.indexOf('95') !== -1;
+        out.undatedNoted = body.indexOf('sin fecha de medición') !== -1;  // the LDL value
+        out.ldlNotDated = body.indexOf('110') === -1 || body.indexOf('Colesterol LDL') === -1; // undated not shown as a dated row
+        out.noProjection = body.indexOf('Sin proyecciones ni metas') !== -1;
+      } finally { fc2.repo.listByKind = orig; }
+      return out;
+    });
+    check('2.2-LABS: the Controles y laboratorio section renders', r.hasSection);
+    check('2.2-LABS: a confirmed HbA1c value+unit is shown by measurement date', r.hasHba1c);
+    check('2.2-LABS: a confirmed glucose value is shown', r.hasGlucose);
+    check('2.2-LABS: an undated value is acknowledged, not placed on the timeline', r.undatedNoted && r.ldlNotDated);
+    check('2.2-LABS: no projections or date targets are implied', r.noProjection);
+    await ctx.close();
+  }
+
   // ── Scenario 46: 2.2 exact exercise-media resolver (P06/A08) — resolves ONLY an approved
   //    LOCAL asset for the EXACT variant; no fuzzy name match, no remote URL, explicit
   //    unavailability when nothing is reviewed. ──

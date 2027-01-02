@@ -8795,6 +8795,39 @@ function _confirmedWeightUndated(){
     }).length;
   }catch(e){ return 0; }
 }
+// §5 deliverable 2 — body evolution & LABS. Spanish labels for the non-weight metrics the
+// ingestion already extracts. Body weight is charted separately (composition section).
+var _METRIC_ES = {
+  fat_mass:'Masa grasa', muscle_mass:'Masa muscular', skeletal_muscle_mass:'Masa muscular esquelética',
+  body_fat_pct:'% de grasa corporal', lean_mass:'Masa magra', visceral_fat:'Grasa visceral',
+  hba1c:'HbA1c', glucose:'Glucosa', cholesterol_total:'Colesterol total', hdl:'Colesterol HDL',
+  ldl:'Colesterol LDL', triglycerides:'Triglicéridos', blood_pressure:'Presión arterial',
+};
+// Confirmed non-weight observations grouped by metric, newest first. Mirrors the weight reader's
+// honesty: only user-confirmed values, measurement date ONLY (never the confirmation date), the
+// value/unit/source as recorded; undated values are counted but not given a fabricated date.
+function _confirmedLabObservations(){
+  var out = { groups: {}, undated: 0 };
+  if(!_fc2Ready()) return out;
+  try{
+    var obs=fc2.repo.listByKind('observation').filter(function(r){return (r.id||'').indexOf('obs_')===0;});
+    obs.forEach(function(r){
+      var d=r.data||{};
+      var m=d.metric;
+      if(!m || m==='body_weight' || m==='restriction' || d.isRestriction) return;   // weight + restrictions handled elsewhere
+      if(!_METRIC_ES[m]) return;                                                     // only known clinical/body metrics
+      var val=(d.canonical&&typeof d.canonical.value==='number')?d.canonical.value:Number(d.originalValue);
+      if(!(typeof val==='number'&&!isNaN(val))) return;                              // never invent a value
+      var date=d.measuredAt||null;                                                   // measurement date ONLY
+      var unit=(d.canonical&&d.canonical.unit)||d.unit||d.originalUnit||'';
+      var src=d.source||d.sourceLabel||(d.sourceDocId?'documento':'')||'';
+      if(!date){ out.undated++; return; }                                            // undated → counted, not placed on a date
+      (out.groups[m]=out.groups[m]||[]).push({ value:val, unit:unit, date:date, source:src });
+    });
+    Object.keys(out.groups).forEach(function(m){ out.groups[m].sort(function(a,b){return String(b.date).localeCompare(String(a.date));}); });
+  }catch(e){}
+  return out;
+}
 // Structured summary of the most recent confirmed observations for AI context:
 // metric identity, value+unit, measurement date, method and evidence page. Only
 // user-confirmed values; never raw document text. Compact and non-identifying.
@@ -8903,6 +8936,31 @@ function renderHealth(){
     html += '<div class="notice">Registra al menos una medición de peso para ver tu progreso observado. No se inventan tendencias.'+(_undatedW>0?' ('+_undatedW+' medición(es) confirmada(s) sin fecha de medición no se grafican.)':'')+'</div>';
   }
   html += '</div>';
+
+  // §5 deliverable 2 — Controles y laboratorio: confirmed non-weight observations (composición
+  // y analíticas) by real measurement date, value + unit + source. No projections, targets or
+  // celebrations; undated values are acknowledged but not placed on a date.
+  try{
+    var labs=_confirmedLabObservations();
+    var labMetrics=Object.keys(labs.groups);
+    if(labMetrics.length || labs.undated>0){
+      html += '<div class="section"><div class="section-head"><h2>Controles y laboratorio</h2></div><div class="panel">';
+      if(labMetrics.length){
+        labMetrics.sort();
+        labMetrics.forEach(function(m){
+          var rows=labs.groups[m]; var latest=rows[0];
+          html += '<div class="detail-row" style="align-items:baseline"><span class="secondary">'+_esc(_METRIC_ES[m])+'</span>'
+            + '<span class="caption"><b>'+_esc(String(latest.value).replace('.',','))+(latest.unit?(' '+_esc(latest.unit)):'')+'</b> · '+_esc(_dlabel(latest.date))
+            + (latest.source?(' · '+_esc(latest.source)):'')+(rows.length>1?(' · '+rows.length+' registros'):'')+'</span></div>';
+        });
+        html += '<p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:8px">Valores medidos y confirmados por ti. Sin proyecciones ni metas de fecha; un valor es un dato, no un juicio.</p>';
+      }
+      if(labs.undated>0){
+        html += '<p class="caption" style="color:var(--text-muted);font-size:11px;margin-top:6px">'+labs.undated+' valor(es) confirmado(s) sin fecha de medición no se ubican en la línea de tiempo (no se usa la fecha de confirmación en su lugar).</p>';
+      }
+      html += '</div></div>';
+    }
+  }catch(e){}
 
   if(ep){
     var doses=fc2.repo.listByKind('glp1_dose').filter(function(d){return d.data.episodeId===ep.id;}).sort(function(a,b){return String(b.data.date).localeCompare(String(a.data.date));});
