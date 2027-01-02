@@ -1548,7 +1548,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
     <section class="screen-sec" aria-labelledby="home-title">
       <div class="screen-head">
         <div><p class="eyebrow" id="home-date">Lunes, 16 de junio</p><h1 id="home-name" tabindex="-1">Hola.</h1></div>
-        <button class="icon-btn" onclick="openWizard()" aria-label="Registrar bienestar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></button>
+        <button class="icon-btn" onclick="openDailyCheckin()" aria-label="Registrar bienestar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></button>
       </div>
 
       <p class="eyebrow stat-period">Últimos 7 días</p>
@@ -1585,7 +1585,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
       <div class="section">
         <div class="section-head"><h2>Bienestar</h2></div>
         <div class="list">
-          <button class="list-row" onclick="openWizard()"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></span><span class="row-main"><span class="row-title">Registro del día</span><span class="row-sub">Apetito, energía y tolerancia</span></span><svg class="icon row-arrow" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chevron"/></svg></button>
+          <button class="list-row" onclick="openDailyCheckin()"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></span><span class="row-main"><span class="row-title">Registro del día</span><span class="row-sub">Apetito, energía y tolerancia</span></span><svg class="icon row-arrow" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chevron"/></svg></button>
           <button class="list-row" onclick="openHealth()"><span class="row-glyph"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-health"/></svg></span><span class="row-main"><span class="row-title">Seguimiento de salud</span><span class="row-sub">Episodio GLP-1 y controles</span></span><svg class="icon row-arrow" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chevron"/></svg></button>
         </div>
       </div>
@@ -1597,7 +1597,7 @@ button.list-row { cursor:pointer; } button.list-row:hover { background:var(--car
 <div id="screen-train" class="screen">
   <div class="app pi">
     <div class="screen-head"><div><p class="eyebrow">Plan semanal</p><h1 tabindex="-1">Entreno</h1></div>
-      <button class="icon-btn" onclick="openWizard()" aria-label="Registrar bienestar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></button>
+      <button class="icon-btn" onclick="openDailyCheckin()" aria-label="Registrar bienestar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-checkin"/></svg></button>
     </div>
     <div id="train-body"></div>
   </div>
@@ -3454,7 +3454,7 @@ function renderTrain(){
     html+='<button class="btn btn-dark btn-block" onclick="handleStartWorkout()">'+(hasToday?'Ver mis rutinas':'Generar rutinas para hoy')+' '+HERO_ARROW+'</button>';
   } else {
     html+='<h2 class="hero-title">Día de descanso</h2><p class="caption">Hoy toca recuperar. Puedes registrar tu bienestar o ajustar tu plan desde tu perfil.</p>';
-    html+='<button class="btn btn-dark btn-block" onclick="openWizard()">Registrar bienestar '+HERO_ARROW+'</button>';
+    html+='<button class="btn btn-dark btn-block" onclick="openDailyCheckin()">Registrar bienestar '+HERO_ARROW+'</button>';
   }
   html+='</article></div>';
   html+='<div class="section"><div class="section-head"><h2>Próximas actividades</h2></div><div class="list">';
@@ -5689,7 +5689,30 @@ var KCAL = {
   mix_per_min:   7.0,   // kcal/min walk/jog mix
 };
 
+// 2.2 (P08/A01): the DAILY JOURNAL is an independent route. openDailyCheckin runs the
+// same wellness steps but is self-contained — it saves today's check-in and returns Home
+// WITHOUT ever generating a workout or requiring an API key. The wizJournalOnly flag
+// tells wizFinish which exit to take. Re-opening prefills the saved entry for edit
+// (wizSaveStep only overwrites a field the user actually touched, so absent stays null).
+var wizJournalOnly = false;
+function openDailyCheckin(){
+  var todayKey = todayDateKey();
+  var existing = load('daylog_'+todayKey, null);
+  wizJournalOnly = true;
+  wizData = existing ? Object.assign({}, existing) : { date:new Date().toISOString(), dateKey:todayKey };
+  wizData.date = wizData.date || new Date().toISOString();
+  wizData.dateKey = todayKey;
+  // Nothing is "touched" on (re)entry; existing values prefill and survive untouched.
+  wizTouched = {};
+  wizStepperVals = {};
+  checkYesterdayWalkDuplicate();
+  buildWizStepDots();
+  showWizStep(WIZ_ORDER[0]);
+  showScreen('wizard');
+}
+
 function openWizard(){
+  wizJournalOnly = false;
   var todayKey = todayDateKey();
   var existing = load('daylog_'+todayKey, null);
 
@@ -6072,6 +6095,17 @@ async function wizFinish(){
   // Keep ordered list of daylog keys
   var logKeys = load('daylog_keys',[]);
   if(logKeys.indexOf(wizData.dateKey)===-1){ logKeys.push(wizData.dateKey); store('daylog_keys',logKeys); }
+
+  // 2.2 (P08/A01): the independent daily journal saves and returns Home. It never
+  // generates a workout and never needs an API key. Only the workout-creation path
+  // continues to the generation summary.
+  if(wizJournalOnly){
+    wizJournalOnly = false;
+    navTo('home');
+    if(typeof initHome==='function') initHome();
+    if(typeof showToast==='function') showToast('Registro del día guardado');
+    return;
+  }
 
   // Show summary screen — user reviews and taps "Crear rutina"
   showWizardSummary(wizData);

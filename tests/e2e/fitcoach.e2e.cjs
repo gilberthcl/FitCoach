@@ -1674,6 +1674,84 @@ async function main() {
     await ctx.close();
   }
 
+  // ── Scenario 44: 2.2 theme system (P09/A14) — dark default, real light switch with
+  //    correct contract colors, persistence across reload (pre-paint), neutral media surface. ──
+  {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      out.defaultDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      out.darkBg = getComputedStyle(document.body).backgroundColor;
+      setThemePreference('light');
+      out.lightAttr = document.documentElement.getAttribute('data-theme');
+      out.lightBg = getComputedStyle(document.body).backgroundColor;
+      out.lightText = getComputedStyle(document.body).color;
+      out.stored = localStorage.getItem('fc_theme');
+      out.meta = document.querySelector('meta[name="theme-color"]').getAttribute('content');
+      const d = document.createElement('div'); d.style.background = 'var(--card)'; document.body.appendChild(d);
+      out.cardLight = getComputedStyle(d).backgroundColor; d.remove();
+      return out;
+    });
+    await p.reload({ waitUntil: 'load' });
+    const afterReload = await p.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    check('2.2-THEME: default theme is dark', r.defaultDark && r.darkBg === 'rgb(20, 25, 23)');
+    check('2.2-THEME: switching to light applies the contract surface + ink', r.lightAttr === 'light' && r.lightBg === 'rgb(242, 244, 239)' && r.lightText === 'rgb(25, 37, 30)');
+    check('2.2-THEME: preference persists and meta theme-color tracks it', r.stored === 'light' && r.meta === '#F2F4EF');
+    check('2.2-THEME: legacy alias (--card) follows the theme (white in light)', r.cardLight === 'rgb(255, 255, 255)');
+    check('2.2-THEME: light persists across reload before first paint (no flash)', afterReload === 'light');
+    await ctx.close();
+  }
+
+  // ── Scenario 45: 2.2 independent daily journal (P08/A01) — "Registro del día" opens a
+  //    self-contained journal that saves offline (no API key) and NEVER generates a workout. ──
+  {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    await ctx.addInitScript(() => localStorage.setItem('fc_profile', JSON.stringify({ name: 'Sam Vega', onboardingComplete: true, level: 'new', apiKey: '' })));
+    await p.goto(base, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.fc2 && fc2.ready, { timeout: 15000 }).catch(() => {});
+    const r = await p.evaluate(async () => {
+      const out = {};
+      out.fns = (typeof openDailyCheckin === 'function') && (typeof openWizard === 'function');
+      const btns = [...document.querySelectorAll('button')];
+      const regBtn = btns.find(x => /Registro del d/i.test(x.textContent || ''));
+      out.journalBtnRoutesJournal = !!(regBtn && /openDailyCheckin/.test(regBtn.getAttribute('onclick') || ''));
+      const genBtn = btns.find(x => /Generar rutinas/i.test(x.textContent || ''));
+      out.genBtnRoutesWizard = !!(genBtn && /openWizard/.test(genBtn.getAttribute('onclick') || ''));
+      const dk = todayDateKey();
+      try { removeKey('daylog_' + dk); } catch (e) {}
+      try { removeKey('today_workouts'); } catch (e) {}
+      out.hadApiKey = !!(profile && profile.apiKey);
+      const settle = () => new Promise(r => setTimeout(r, 450)); // showScreen transitions async
+      openDailyCheckin();
+      out.journalOnlyFlag = (window.wizJournalOnly === true);
+      await settle();
+      out.onWizard = !!document.getElementById('screen-wizard') && document.getElementById('screen-wizard').classList.contains('active');
+      wizTouched = {}; // nothing touched → every field stays absent
+      await wizFinish();
+      await settle();
+      const saved = load('daylog_' + dk, null);
+      out.savedEntry = !!(saved && saved.completedAt && saved.dateKey === dk);
+      out.noWorkoutGenerated = load('today_workouts', null) === null;
+      out.backHome = !!document.getElementById('screen-home') && document.getElementById('screen-home').classList.contains('active');
+      out.flagReset = (window.wizJournalOnly === false);
+      out.sleepAbsent = (saved.sleep_score == null);
+      return out;
+    });
+    check('2.2-JOURNAL: openDailyCheckin and openWizard are distinct routes', r.fns);
+    check('2.2-JOURNAL: "Registro del día" routes to the journal, not the training wizard', r.journalBtnRoutesJournal);
+    check('2.2-JOURNAL: "Generar rutinas" still routes to the workout wizard', r.genBtnRoutesWizard);
+    check('2.2-JOURNAL: journal-only flag set and the wizard screen opens', r.journalOnlyFlag && r.onWizard);
+    check('2.2-JOURNAL: journal saves offline with NO API key', r.savedEntry && !r.hadApiKey);
+    check('2.2-JOURNAL: saving the journal NEVER generates a workout', r.noWorkoutGenerated);
+    check('2.2-JOURNAL: after save it returns Home and resets the flag', r.backHome && r.flagReset);
+    check('2.2-JOURNAL: an untouched field stays absent (null), never a default', r.sleepAbsent);
+    await ctx.close();
+  }
+
   await b.close(); srv.close();
 
   const failed = results.filter(r => !r.pass);
