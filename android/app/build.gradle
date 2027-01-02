@@ -1,0 +1,93 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "io.github.gilberthcl.fitcoach"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "io.github.gilberthcl.fitcoach"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 20202
+        versionName "2.2.2"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // Release signing is OWNER-CUSTODY. No keystore or password is committed. The
+    // config activates only when the owner supplies keystore.properties (git-ignored)
+    // or the equivalent FITCOACH_* environment variables; otherwise release builds
+    // stay unsigned/debug and CI never needs secrets. See docs/RELEASE_SIGNING.md.
+    signingConfigs {
+        // Pinned DEBUG-grade key committed to the (private) repo so every build keeps ONE
+        // stable signature. This lets the in-app GitHub updater install new versions over the
+        // installed app with no uninstall / no data loss. NOT the ADR-0001 production key.
+        debug {
+            storeFile file('fitcoach-update-signing.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        release {
+            def props = new Properties()
+            def propFile = rootProject.file('keystore.properties')
+            if (propFile.exists()) { propFile.withInputStream { props.load(it) } }
+            def storePath = props.getProperty('storeFile') ?: System.getenv('FITCOACH_KEYSTORE')
+            def storePass = props.getProperty('storePassword') ?: System.getenv('FITCOACH_KEYSTORE_PASSWORD')
+            def alias     = props.getProperty('keyAlias') ?: System.getenv('FITCOACH_KEY_ALIAS')
+            def keyPass   = props.getProperty('keyPassword') ?: System.getenv('FITCOACH_KEY_PASSWORD')
+            if (storePath && file(storePath).exists() && storePass && alias && keyPass) {
+                storeFile file(storePath)
+                storePassword storePass
+                keyAlias alias
+                keyPassword keyPass
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            // Use the pinned keystore (above) instead of the machine's throwaway ~/.android
+            // debug key, so the signature is identical across build machines and sessions.
+            signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Use the release signing config only if the owner's keystore was provided.
+            if (android.signingConfigs.release.storeFile != null) {
+                signingConfig android.signingConfigs.release
+            }
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

@@ -1,11 +1,11 @@
 {
   "name": "FitCoach AI",
   "short_name": "FitCoach",
-  "description": "Tu entrenador personal con IA — workouts personalizados para Gilberth",
+  "description": "Entrenador con IA: entrenamientos personalizados y seguimiento de bienestar.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0d0f1a",
-  "theme_color": "#0d0f1a",
+  "background_color": "#141917",
+  "theme_color": "#141917",
   "orientation": "portrait-primary",
   "icons": [
     {

@@ -1,0 +1,23 @@
+{
+  "name": "fitcoach",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "FitCoach 2.0 — Performance Intelligence (Capacitor Android + PWA)",
+  "scripts": {
+    "test": "node --test 'tests/**/*.test.mjs'",
+    "test:e2e": "node tests/e2e/fitcoach.e2e.cjs",
+    "build:web": "node scripts/build-web.mjs",
+    "sync": "npm run build:web && cap sync android",
+    "apk:debug": "npm run sync && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.7",
+    "@capacitor/status-bar": "^7.0.6"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}

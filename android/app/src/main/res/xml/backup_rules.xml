@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 (API <= 30) auto-backup exclusions.
+  FitCoach stores encrypted health/GLP-1 data in the WebView (localStorage/IndexedDB)
+  and the AES key is held in the Android Keystore via the SecureKey plugin. Nothing
+  app-private is eligible for cloud backup or adb backup. allowBackup is also false in
+  the manifest; these rules are defense-in-depth if backup is ever re-enabled.
+-->
+<full-backup-content>
+    <exclude domain="root" />
+    <exclude domain="file" />
+    <exclude domain="database" />
+    <exclude domain="sharedpref" />
+    <exclude domain="external" />
+</full-backup-content>
